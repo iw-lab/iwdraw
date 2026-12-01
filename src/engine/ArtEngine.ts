@@ -2042,6 +2042,7 @@ export class ArtEngine {
           const t0 = performance.now();
           this.compositeNow();
           this.needsComposite = false;
+          this.failStreak = 0;
           // JS 측 합성 시간(grain 등 동기화 지점이 있는 브러시에서 유효한 신호).
           // 큐잉으로 이 값이 안 잡히는 브러시는 위의 rAF gap 신호가 렉을 잡는다.
           this.trackCompositeCost(performance.now() - t0);
@@ -2049,13 +2050,19 @@ export class ArtEngine {
       } catch (err) {
         this.loopErrors++;
         if (this.loopErrors <= 3) console.error("[ArtEngine] 렌더 루프 오류(계속 진행)", err);
-        this.needsComposite = false; // 같은 프레임을 무한 재시도하지 않는다
+        /* 실패한 프레임은 화면을 지운 채(clearRect 뒤) 끝났다 — 그대로 두면 다음 조작 전까지 화면이
+         * 비거나 옛 그림이다(2026-12-01 실측: 오류 5프레임 뒤 잉크 7895 → 377, 흰 종이 98% → 74%).
+         * 다음 프레임에 **통째로** 다시 그린다. 계속 실패하면 30프레임에서 멈춘다(무한 재시도 금지). */
+        this.frameFull = true;
+        this.needsComposite = ++this.failStreak <= 30;
       }
       this.rafId = requestAnimationFrame(loop); // gb-juice-ok 캔버스 렌더/합성 루프(그리기 도구 — 점수·승패 없는 순수 도구, 플레이어 행동 아님)
     };
     this.rafId = requestAnimationFrame(loop); // gb-juice-ok 캔버스 렌더/합성 루프(그리기 도구 — 점수·승패 없는 순수 도구, 플레이어 행동 아님)
   }
   private loopErrors = 0;
+  /** 연달아 실패한 합성 프레임 수 — 성공하면 0 */
+  private failStreak = 0;
 
   /* 합성 비용 감시 — 느린 기기(웨일북)에서 표시 백킹을 자동으로 낮춰 렉을 끊는다.
    * 기기 사양 감지(deviceMemory·코어)가 빗나가도(예: 8GB인데 GPU가 약함) 여기서 잡힌다. */
