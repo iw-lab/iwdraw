@@ -453,3 +453,78 @@ test("그리는 도중 다른 손으로 컬러휠을 만져도 획이 살아남�
   expect(await ink(page), "그리던 획이 취소되면 안 된다").toBeGreaterThan(100);
   expect(await scale(page), "컬러휠 터치가 확대를 걸면 안 된다").toBeCloseTo(1, 1);
 });
+
+/*
+ * 펜을 쓰는 동안 확대된 화면에서는 손가락 하나가 화면을 옮긴다(크롬 캔버스 실측 2026-12-01).
+ * 좁힌 조건 둘(확대 중 · 펜을 방금 씀)을 함께 잠근다 — 어느 하나라도 빠지면 손가락은 그대로 그린다.
+ */
+type View = { scale: number; ox: number; oy: number };
+async function view(page: Page): Promise<View> {
+  return page.evaluate(() => {
+    const v = (window as unknown as { __artonEngine: { view: View } }).__artonEngine.view;
+    return { scale: v.scale, ox: v.ox, oy: v.oy };
+  });
+}
+async function zoomIn(page: Page, cx: number, cy: number) {
+  await page.evaluate(
+    ([x, y]) =>
+      (window as unknown as { __artonEngine: { zoomBy(f: number, x: number, y: number): void } }).__artonEngine.zoomBy(3, x, y),
+    [cx, cy],
+  );
+}
+async function penStroke(page: Page, x: number, y: number) {
+  await pen(page, "mousePressed", x, y);
+  for (let i = 1; i <= 6; i++) await pen(page, "mouseMoved", x + i * 10, y);
+  await pen(page, "mouseReleased", x + 60, y);
+}
+async function fingerDrag(page: Page, x: number, y: number, dx: number) {
+  await touch(page, "touchStart", [{ x, y, id: 1 }]);
+  for (let i = 1; i <= 10; i++) {
+    await touch(page, "touchMove", [{ x: x + (dx * i) / 10, y, id: 1 }]);
+    await wait(page, 16);
+  }
+  await touch(page, "touchEnd", []);
+  await wait(page, 200);
+}
+
+test("펜을 쓰는 중 확대 화면에서 손가락 하나는 화면을 옮긴다(긋지 않는다)", async ({ page }) => {
+  await setup(page);
+  const b = await box(page);
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  await zoomIn(page, cx, cy);
+  await penStroke(page, cx - 100, cy - 80);
+  await wait(page, 1500); // 팜 잠금(1.2초)은 지나게
+  const ink0 = await ink(page);
+  const v0 = await view(page);
+  await fingerDrag(page, cx + 60, cy + 40, -120);
+  const v1 = await view(page);
+  expect(v1.scale, "배율은 그대로").toBeCloseTo(v0.scale, 2);
+  expect(v0.ox - v1.ox, "손가락을 민 만큼 화면이 따라와야 한다").toBeGreaterThan(60);
+  // 화면이 옮겨져도 잉크 양은 거의 같다(가장자리로 밀려 나간 만큼만 준다) — 새 획은 없다
+  expect(await ink(page), "손가락이 선을 그으면 안 된다").toBeLessThanOrEqual(ink0);
+});
+
+test("펜을 안 썼으면 확대 화면에서도 손가락은 그린다", async ({ page }) => {
+  await setup(page);
+  const b = await box(page);
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  await zoomIn(page, cx, cy);
+  const v0 = await view(page);
+  await fingerDrag(page, cx + 60, cy + 40, -120);
+  expect((await view(page)).ox).toBeCloseTo(v0.ox, 1);
+  expect(await ink(page)).toBeGreaterThan(0);
+});
+
+test("펜을 썼어도 확대하지 않았으면 손가락은 그린다", async ({ page }) => {
+  await setup(page);
+  const b = await box(page);
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  await penStroke(page, cx - 100, cy - 80);
+  await wait(page, 1500);
+  const ink0 = await ink(page);
+  await fingerDrag(page, cx + 60, cy + 40, -120);
+  expect(await ink(page)).toBeGreaterThan(ink0);
+});

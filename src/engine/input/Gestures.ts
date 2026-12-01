@@ -38,6 +38,8 @@ export class Gestures {
   private maxPointers = 0;
   private totalMove = 0;
   private startCentroid = { x: 0, y: 0 };
+  /** 한 손가락으로 시작한 제스처 = 화면 이동만(펜 쓰는 중 확대 화면). 손가락이 더 얹히면 핀치로 바뀐다. */
+  private singlePan = false;
 
   constructor(private readonly cb: GestureCallbacks) {}
 
@@ -72,6 +74,7 @@ export class Gestures {
       const c = this.centroid(pointers);
       this.prev = { cx: c.x, cy: c.y, dist: this.spread(pointers, c) };
       this.maxPointers = Math.max(phase === "restart" ? this.maxPointers : 0, pointers.length);
+      this.singlePan = phase === "start" && pointers.length === 1;
       if (phase === "start") {
         this.startTime = now;
         this.totalMove = 0;
@@ -82,7 +85,7 @@ export class Gestures {
 
     if (phase === "move") {
       this.maxPointers = Math.max(this.maxPointers, pointers.length);
-      if (pointers.length < 2 || !this.prev) return;
+      if ((pointers.length < 2 && !(this.singlePan && pointers.length === 1)) || !this.prev) return;
       const c = this.centroid(pointers);
       const dist = this.spread(pointers, c);
       /* 벌린 양도 "움직임"으로 센다. 중심을 고정한 채 대칭으로 벌리는 핀치는 centroid가

@@ -22,6 +22,8 @@ export interface PointerCallbacks {
   onCancel(): void;
   /** 멀티터치 → 제스처로 위임할지 판단(두 손가락 이상) */
   onGesture(active: PointerEvent[], e: PointerEvent, phase: GesturePhase): void;
+  /** 지금 화면이 확대돼 있는가 — 펜을 쓰는 중이면 손가락 하나는 그리기가 아니라 화면 이동이 된다 */
+  fingerPans?(): boolean;
 }
 
 export type ToLocal = (clientX: number, clientY: number) => { x: number; y: number };
@@ -58,6 +60,12 @@ const PALM_HOLD_MS = 1500;
  * 한참 뒤다 — 이 시간차가 둘을 가른다. 요소 종류(isControl)로만 가르려 하면 role 없는
  * 커스텀 위젯(예: 컬러휠 canvas)을 놓쳐 그리던 획이 통째로 취소된다(교차검증 지적). */
 const PINCH_JOIN_MS = 400;
+/* 펜을 쓰는 동안(마지막 펜 접촉 뒤 이 시간 안) **확대된 화면**에서는 손가락 하나가 화면을 옮긴다.
+ * 크롬 캔버스 실측(2026-12-01): 펜으로 한 번 그으면 그 뒤 손가락은 긋지 않고 화면을 민다 —
+ * 확대해 세밀하게 칠할 때 펜을 든 채 다른 손(또는 같은 손가락)으로 자리를 옮긴다.
+ * 그대로 들이면 «펜을 내려놓고 손가락으로 그리는» 아이가 막히므로 둘로 좁혔다:
+ * 확대 중일 때만(1배에선 옮길 곳이 없다) · 펜을 20초 안에 쓴 때만. */
+const PEN_PAN_MS = 20_000;
 
 /** 펜이 화면에 닿아 있는가(호버 아님) — buttons 비트 or 필압 */
 function penIsContacting(e: PointerEvent): boolean {
@@ -296,6 +304,19 @@ export class PointerHandler {
         this.rejected.add(e.pointerId); // 손바닥 — 그리기·제스처 어디에도 참여시키지 않는다
         return;
       }
+      if (
+        this.active.size === 0 &&
+        e.timeStamp - this.lastPenTs < PEN_PAN_MS &&
+        this.onSurface(e) &&
+        this.canvasHit(e) &&
+        this.cb.fingerPans?.()
+      ) {
+        this.capture(e.pointerId);
+        this.active.set(e.pointerId, e);
+        this.gestureActive = true;
+        this.cb.onGesture([e], e, "start"); // 한 손가락 시작 = 화면 이동(Gestures.singlePan)
+        return;
+      }
     }
     if (this.onSurface(e)) this.capture(e.pointerId); // 밖의 포인터를 캡처하면 버튼이 이벤트를 잃는다
     this.active.set(e.pointerId, e);
@@ -355,7 +376,7 @@ export class PointerHandler {
     }
     if (this.active.has(e.pointerId)) this.active.set(e.pointerId, e);
 
-    if (this.active.size >= 2) {
+    if (this.active.size >= 2 || (this.gestureActive && this.active.has(e.pointerId))) {
       this.cb.onGesture([...this.active.values()], e, "move");
       return;
     }
