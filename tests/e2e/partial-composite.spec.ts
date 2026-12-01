@@ -36,6 +36,8 @@ for (const zoom of [1, 1.7]) {
         const e = (window as unknown as { __artonEngine: E }).__artonEngine;
         // 그은 채 멈추면 도형으로 바뀐다(꾹 누르기 스냅) — 두 화면을 뜨는 사이 상태가 바뀌면 비교가 무의미하다
         (e as unknown as { armQuickShapeHold: () => void }).armQuickShapeHold = () => {};
+        // 같은 까닭 — 멈춘 사이 획 머리가 손 밑으로 마저 오면(붓끝 수렴) 두 화면의 상태가 달라진다. 붓끝 이음(표시 전용 점)은 그대로 켜 둔 채 비교한다
+        (e as unknown as { catchUpLead: () => void }).catchUpLead = () => {};
         // 부분 합성이 정말 쓰였는지 센다(통째로만 그리면 비교가 늘 0 — 자기참조 통과)
         const w = window as unknown as { __partial?: number };
         const fc = (e as unknown as { frameClip: () => unknown }).frameClip.bind(e);

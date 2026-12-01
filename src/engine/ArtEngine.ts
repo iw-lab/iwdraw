@@ -217,6 +217,7 @@ export class ArtEngine {
         onMove: (pts) => this.guard("strokeMove", () => this.strokeMove(pts)),
         onUp: (p) => this.guard("strokeEnd", () => this.strokeEnd(p)),
         onCancel: () => this.guard("strokeCancel", () => this.strokeCancel()),
+        fingerPans: () => this.view.scale > 1.001,
         onGesture: (active, _e, phase) =>
           this.gestures.update(
             active.map((a) => ({ clientX: a.clientX, clientY: a.clientY })),
@@ -542,6 +543,9 @@ export class ArtEngine {
     this.brush.baseSampler = this.brush.cfg.wetMix > 0 ? this.makeWetMixSampler() : null;
     this.quickShapeApplied = false;
     this.curPoints = [this.stabilizer.begin(p)];
+    this.leadRaw = null;
+    this.leadLast = null;
+    this.leadShown = false;
     this.strokeStartTs = performance.now();
     this.firstDabLatency = -1;
     this.strokeBBox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -590,6 +594,11 @@ export class ArtEngine {
     // 손 뗄 때 끝 모양이 정해지는 브러시(납작붓) — 붙잡아 둔 꼬리를 표시만 해 펜에 붙어 오게
     const tail = lastSp ? this.brush.preview() : null;
     if (tail && lastSp) this.cm.backend.setPreviewDabs(this.expandDabs(tail, lastSp));
+    else if (lastSp) {
+      this.leadRaw = points[points.length - 1];
+      this.leadRawAt = performance.now();
+      this.showLead(lastSp);
+    }
     if (lastSp) this.emit("pointerMoved", { x: lastSp.x, y: lastSp.y });
     this.requestStrokeComposite();
   }
@@ -622,6 +631,14 @@ export class ArtEngine {
     const sp = this.stabilizer.push(p);
     this.curPoints.push(sp);
     this.paintDabs(this.brush.move(sp), sp);
+    /* 손떨림 보정이 남긴 거리만큼은 손 뗀 자리까지 마저 긋는다 — 안 그러면 획이 손보다
+     * 짧게 끝나고, 붓끝 이음(showLead)이 보여 주던 끝이 떼는 순간 줄어든다. */
+    if (Math.hypot(p.x - sp.x, p.y - sp.y) > 0.5) {
+      const ep = this.stabilizer.end({ ...p, pressure: sp.pressure });
+      this.curPoints.push(ep);
+      this.paintDabs(this.brush.move(ep), ep);
+    }
+    this.leadRaw = null;
     this.paintDabs(this.brush.end(), sp); // 탭 시 보류된 첫 dab(점 찍기)
 
     // QuickShape: 홀드 없이 뗐어도 도형성 강하면 스냅(옵션 시, 홀드로 이미 스냅됐으면 재감지 안 함)
@@ -674,6 +691,7 @@ export class ArtEngine {
       );
     }
     this.cow = null;
+    this.leadRaw = null;
     this.cm.backend.cancelStroke();
     this.brush = null;
     this.smudging = false;
@@ -969,6 +987,60 @@ export class ArtEngine {
         );
   }
 
+  /* ── 붓끝 이음(크롬 캔버스 실측 2026-12-01) ──
+   * 손떨림 보정은 획 머리를 손보다 뒤에 둔다(보정 3 · 한 프레임 30px 이동에서 11px 실측).
+   * 프레임은 60이어도 이 틈이 «끌려온다»로 읽힌다. 크롬 캔버스는 확정 선과 포인터 사이를
+   * 임시 선으로 이어 늘 펜 밑에 잉크가 있게 한다 — 같은 식으로, 마지막 점(dab)을 포인터까지
+   * 늘어놓아 **표시만** 한다(스트로크 버퍼·기록·되돌리기엔 안 남는다. 다음 입력에 확정 점이 덮는다). */
+  private leadRaw: StrokePoint | null = null;
+  private leadRawAt = 0;
+  private leadLast: import("./types").Dab | null = null;
+  private leadGap = 0;
+  private leadShown = false;
+
+  private showLead(center: StrokePoint): void {
+    const from = this.leadLast;
+    const to = this.leadRaw;
+    const brush = this.brush;
+    let lead: import("./types").Dab[] = [];
+    // Canvas2D 폴백은 표시 전용 점이 있으면 프레임마다 버퍼를 복사한다 — 저사양 경로에 비용을 얹지 않는다.
+    // 지우개(레이어 직접)·띠 조각 붓(자체 꼬리 표시)은 대상이 아니다.
+    if (
+      from && to && brush && this.cm.usingWebGL2 && !from.slice &&
+      brush.cfg.composite !== "destination-out"
+    ) {
+      const dist = Math.hypot(to.x - from.x, to.y - from.y);
+      const step = Math.max(1, Math.min(from.size * 0.5, this.leadGap || from.size * 0.25));
+      if (dist > Math.max(1.5, step)) {
+        const n = Math.min(64, Math.floor(dist / step));
+        for (let i = 1; i <= n; i++) {
+          const k = (i * step) / dist;
+          lead.push({ ...from, x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+        }
+        lead = this.expandDabs(lead, center);
+      }
+    }
+    if (!lead.length && !this.leadShown) return;
+    this.leadShown = lead.length > 0;
+    this.cm.backend.setPreviewDabs(lead);
+  }
+
+  /** 긋다 멈추면(손은 그대로) 획 머리가 손 밑까지 마저 온다 — 렌더 루프가 프레임마다 부른다. */
+  private catchUpLead(nowMs: number): void {
+    const raw = this.leadRaw;
+    const head = this.curPoints[this.curPoints.length - 1];
+    if (!raw || !head || !this.brush || this.replaying) return;
+    if (nowMs - this.leadRawAt < 48) return; // 움직이는 중 — 입력이 직접 끌고 온다
+    if (Math.hypot(raw.x - head.x, raw.y - head.y) < 0.75) {
+      this.leadRaw = null;
+      if (this.leadShown) this.showLead(head);
+      return;
+    }
+    const at = this.leadRawAt;
+    this.strokeMove([{ ...raw, t: raw.t + (nowMs - at) }]);
+    this.leadRawAt = at; // 멈춘 시각은 그대로 — 수렴할 때까지 프레임마다 이어서
+  }
+
   private paintDabs(dabs: ReturnType<BrushBase["begin"]>, center: StrokePoint): void {
     if (!dabs.length) return;
     // 최종 안전망 — makeDab 이후 크기를 곱하는 브러시(수채 벌지·로브, 유화 등)가 다시
@@ -979,6 +1051,13 @@ export class ArtEngine {
       this.firstDabLatency = performance.now() - this.strokeStartTs;
       this.emit("strokeLatency", { ms: this.firstDabLatency });
     }
+    const tip = dabs[dabs.length - 1];
+    const before = dabs.length > 1 ? dabs[dabs.length - 2] : this.leadLast;
+    if (before) {
+      const gap = Math.hypot(tip.x - before.x, tip.y - before.y);
+      if (gap > 0.01) this.leadGap = gap;
+    }
+    this.leadLast = { ...tip };
     const all = this.expandDabs(dabs, center);
     if (this.cow) {
       // ⚠️ 반드시 그리기 전에 — 지운 뒤 복사하면 "지워진 상태"가 undo 대상이 된다
@@ -1955,6 +2034,7 @@ export class ArtEngine {
          * 정상 기기가 오강등된다(교차검증 발견). 진짜 렉은 gap이 연달아 오므로 창 안 3회로
          * 충분히 빠르게(~1.5초) 잡힌다. */
         if (this.brush && dt > 120) this.trackLagGap(dt);
+        if (this.leadRaw) this.catchUpLead(nowMs);
         // 수채/유화 시간 진행 시뮬
         const changed = this.cm.backend.tick(dt);
         if (changed) this.requestComposite();
