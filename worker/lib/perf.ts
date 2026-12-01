@@ -32,5 +32,6 @@ export function sanitizePerf(b: unknown): Record<string, string | number> | null
     cores: num(o.cores, 256),
     mem: num(o.mem, 1024),
     os: word(o.os, /^[a-z]+$/),
+    ll: num(o.ll, 2),
   };
 }

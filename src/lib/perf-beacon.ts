@@ -11,6 +11,8 @@
 export const LAG_MS = 35;
 export const BASE_RATE = 0.1;
 /** 이만큼 «그리는 프레임»이 모이면 판정한다(획 몇 개 분량) */
+import { lowLatencyState } from "@/engine/core/lowLatency";
+
 export const MIN_FRAMES = 150;
 const SENT_KEY = "arton.perf.sent";
 /** 계측 시험(tests/e2e/perf-beacon.spec.ts)만 켜는 표식 */
@@ -113,6 +115,8 @@ export function startPerfBeacon(
       cores: nav.hardwareConcurrency ?? 0,
       mem: nav.deviceMemory ?? 0,
       os: osOf(nav.userAgent),
+      /** 저지연 캔버스: 0 못 씀 · 1 쓸 수 있음(꺼짐) · 2 켜짐 — 실기기 지원율과 켰을 때 프레임을 본다 */
+      ll: lowLatencyState(canvas),
     };
     try {
       sessionStorage.setItem(SENT_KEY, "1");

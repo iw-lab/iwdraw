@@ -1,6 +1,7 @@
 import type { RendererBackend } from "./backend";
 import { Canvas2DBackend } from "./Canvas2DBackend";
 import { tryCreateWebGL2Backend, WebGL2Backend } from "./WebGL2Backend";
+import { wantLowLatency } from "./lowLatency";
 
 /*
  * CanvasManager: 렌더 백엔드 선택(WebGL2 우선, 실패 시 Canvas2D 폴백) + 표시 캔버스 관리.
@@ -29,7 +30,7 @@ export class CanvasManager {
     this.display = display ?? document.createElement("canvas");
     this.display.width = Math.round(width * dpr);
     this.display.height = Math.round(height * dpr);
-    this.displayCtx = this.display.getContext("2d")!;
+    this.displayCtx = this.display.getContext("2d", wantLowLatency() ? { desynchronized: true } : undefined)!;
 
     this.backend = forceCanvas2D
       ? new Canvas2DBackend(width, height)
