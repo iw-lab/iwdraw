@@ -276,22 +276,24 @@ function BigCodeModal({
   const joinUrl = `${origin}/join?code=${klass.code}`;
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/80 p-6"
+      className="fixed inset-0 z-50 grid place-items-center bg-ink/80 p-3 sm:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
     >
-      <div className="rounded-bubble bg-paper p-10 text-center shadow-lift" onClick={(e) => e.stopPropagation()}>
-        <p className="font-display text-2xl text-ink-soft">{klass.name}</p>
-        <p className="mt-4 text-ink-soft">아트온에 접속해서 코드를 입력하세요</p>
-        <div className="my-6 font-display text-8xl tracking-[0.2em] text-coral">{klass.code}</div>
+      {/* 전자칠판은 크게, 폰은 화면 폭에 맞춰 — 코드 여섯 글자가 잘리면 이 창은 쓸모가 없다(2026-12-25 실측 390 화면에서 592px) */}
+      <div className="max-h-[calc(100dvh-1.5rem)] max-w-full overflow-y-auto rounded-bubble bg-paper px-5 py-6 text-center shadow-lift sm:p-10" onClick={(e) => e.stopPropagation()}>
+        <p className="break-keep font-display text-xl text-ink-soft sm:text-2xl">{klass.name}</p>
+        <p className="mt-2 text-ink-soft sm:mt-4">아트온에 접속해서 코드를 입력하세요</p>
+        {/* 글자 뒤 간격이 오른쪽에만 붙어 왼쪽으로 치우친다 — 같은 만큼 왼쪽을 민다 */}
+        <div className="my-4 whitespace-nowrap pl-[0.2em] font-display text-[clamp(2rem,11.5vw,6rem)] leading-tight tracking-[0.2em] text-coral sm:my-6">{klass.code}</div>
         <div className="flex justify-center">
           <QrCode value={joinUrl} size={240} />
         </div>
         <p className="mt-4 text-ink-faint">{origin.replace(/^https?:\/\//, "")}/join</p>
         <button
           onClick={onClose}
-          className="pressable mt-8 rounded-card bg-ink px-8 py-3 font-display text-white"
+          className="pressable mt-5 rounded-card bg-ink px-8 py-3 font-display text-white sm:mt-8"
         >
           닫기
         </button>

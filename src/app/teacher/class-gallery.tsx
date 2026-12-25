@@ -161,11 +161,12 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
 
   return (
     <div className="mx-auto w-full max-w-5xl">
-      <div className="mb-4 flex items-center justify-between">
-        <button onClick={onBack} className="pressable rounded-card px-2 text-xl" aria-label="뒤로">
+      {/* 폰(390)에선 한 줄에 안 들어간다 — 학급 이름 줄 아래로 도구를 내린다(2026-12-25 실측 60px 넘침) */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <button onClick={onBack} className="pressable min-w-0 truncate rounded-card px-2 text-left text-xl" aria-label="뒤로">
           ← {klass.name}
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <GallerySizeControl size={size} onChange={setSize} />
           <Button size="md" tone="sky" onClick={printAll} disabled={printing || items.length === 0}>
             {printing ? "준비 중…" : "🖨️ 작품집 인쇄"}
