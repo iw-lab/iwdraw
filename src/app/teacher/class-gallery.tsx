@@ -72,7 +72,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
     if (on && !checked) { setAsking(a); return; }
     setShowing(a.id);
     let ok = true;
-    if (on && cover) ok = await uploadShowcaseImage(a.id, cover);
+    if (on && cover) ok = await uploadShowcaseImage(a.id, cover, a.created_at);
     if (ok) ok = await setShowcase(a.id, on, checked, sido, replay, a.created_at);
     setShowing(null);
     if (ok) setItems((prev) => prev.map((x) => (x.id === a.id ? { ...x, showcase_at: on ? Date.now() : null, showcase_report: null, showcase_flag: null, showcase_flags: 0 } : x)));
@@ -92,14 +92,14 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
   const refresh = useCallback(async () => {
     setLoading(true);
     const [list, roster] = await Promise.all([listArtworks(klass.id), listStudents(klass.id)]);
+    // 그림 주소와 목록(판 번호)은 한꺼번에 바꾼다 — 어긋나면 옛 그림을 보며 새 판을 확인하게 된다
+    const entries = await Promise.all(
+      list.map(async (a) => [a.id, (await signedUrl(a.thumb_path, a.created_at)) ?? ""] as const),
+    );
     setItems(list);
+    setUrls(Object.fromEntries(entries));
     setStudents(roster);
     setLoading(false);
-    // 썸네일 서명 URL 병렬 로드
-    const entries = await Promise.all(
-      list.map(async (a) => [a.id, (await signedUrl(a.thumb_path)) ?? ""] as const),
-    );
-    setUrls(Object.fromEntries(entries));
   }, [klass.id]);
   refreshRef.current = refresh;
 
@@ -123,7 +123,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
     }
     // 연달아 다른 작품을 클릭해도 늦게 도착한 응답이 최신 선택을 덮지 않게 가드
     let stale = false;
-    void signedUrl(big.image_path).then((u) => {
+    void signedUrl(big.image_path, big.created_at).then((u) => {
       if (!stale) setBigUrl(u ?? urls[big.id] ?? null);
     });
     return () => {
@@ -138,7 +138,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
     try {
       const printItems: PrintItem[] = [];
       for (const a of items) {
-        const url = (await signedUrl(a.image_path)) ?? urls[a.id];
+        const url = (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id];
         if (!url) continue;
         const img = await loadImg(url);
         printItems.push({ image: img, nickname: a.nickname ?? "학생" });
@@ -185,7 +185,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
         <ShowcaseDialog
           src={urls[asking.id]}
           replay={asking.mode === "sand" && asking.timelapse_path?.endsWith(".sand") ? async () => {
-            const u = await signedUrl(asking.timelapse_path!);
+            const u = await signedUrl(asking.timelapse_path!, asking.created_at);
             return u ? await fetch(u, { credentials: "include" }).then((r) => (r.ok ? r.blob() : null)) : null;
           } : null}
           onCancel={() => setAsking(null)}
@@ -303,7 +303,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
                 <button
                   type="button"
                   onClick={async () => {
-                    const url = (await signedUrl(a.image_path)) ?? urls[a.id];
+                    const url = (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id];
                     const base = `${a.nickname ?? "학생"}_${dayStamp(a.created_at)}`;
                     if (url) {
                       const ok = await downloadImage(url, base);
@@ -323,7 +323,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
                 <button
                   type="button"
                   onClick={async () => {
-                    const url = (await signedUrl(a.image_path)) ?? urls[a.id];
+                    const url = (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id];
                     if (url) printImageA4(url, a.nickname ?? "학생");
                   }}
                   aria-label={`${a.nickname ?? "학생"} 작품 인쇄`}
@@ -444,7 +444,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
                 <SandReplay
                   key={big.id}
                   load={async () => {
-                    const u = await signedUrl(big.timelapse_path!);
+                    const u = await signedUrl(big.timelapse_path!, big.created_at);
                     if (!u) return null;
                     const r = await fetch(u, { credentials: "include" });
                     return r.ok ? await r.blob() : null;

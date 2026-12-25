@@ -782,16 +782,25 @@ app.put("/api/artworks/:id/showcase-image", requireTeacher, async (c) => {
   const teacherId = c.get("teacherId");
   const id = c.req.param("id");
   const owned = await c.env.DB.prepare(
-    "SELECT a.id FROM artworks a JOIN classes cl ON cl.id = a.class_id WHERE a.id = ? AND cl.teacher_id = ?",
-  ).bind(id, teacherId).first();
+    "SELECT a.created_at, a.showcase_path FROM artworks a JOIN classes cl ON cl.id = a.class_id WHERE a.id = ? AND cl.teacher_id = ?",
+  ).bind(id, teacherId).first<{ created_at: number; showcase_path: string | null }>();
   if (!owned) return c.json({ error: "not_found" }, 404);
+  // 선생님이 가린 판(created_at) — 그 사이 학생이 다시 냈으면 옛 그림을 가린 사본이 새 그림에 붙어 다음 걸기 때 나간다(2026-12-25).
+  //   옛 화면은 안 보내므로 없으면 넘어간다(걸기 PATCH 의 ver 와 같은 규칙)
+  const ver = c.req.query("ver");
+  if (ver != null && Number(ver) !== owned.created_at) return c.json({ error: "changed" }, 409);
   const buf = new Uint8Array(await c.req.arrayBuffer());
   if (!buf.length || buf.length > 800_000) return c.json({ error: "size" }, 413);
   const webp = buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45, png = buf[0] === 0x89 && buf[1] === 0x50;
   if (!webp && !png) return c.json({ error: "type" }, 415);
   const key = `showcase/${id}.${webp ? "webp" : "png"}`;
   await c.env.BUCKET.put(key, buf, { httpMetadata: { contentType: webp ? "image/webp" : "image/png" } });
-  await c.env.DB.prepare("UPDATE artworks SET showcase_path = ?, showcase_replay = 0 WHERE id = ?").bind(key, id).run();   /* 가린 그림 = 과정은 안 나간다 */
+  // 읽고 올리는 사이 다시 냈으면 붙이지 않는다(created_at 이 그대로일 때만)
+  const put = await c.env.DB.prepare("UPDATE artworks SET showcase_path = ?, showcase_replay = 0 WHERE id = ? AND created_at = ?").bind(key, id, owned.created_at).run();   /* 가린 그림 = 과정은 안 나간다 */
+  if (!put.meta.changes) {
+    await c.env.BUCKET.delete(key).catch(() => undefined);
+    return c.json({ error: "changed" }, 409);
+  }
   await dropShowcaseCache(c, c.req.url, id);
   return c.json({ ok: true });
 });
