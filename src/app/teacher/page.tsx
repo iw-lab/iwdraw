@@ -10,7 +10,7 @@ export default function TeacherPage() {
 
   return (
     <main className="min-h-dvh">
-      <header className="mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
+      <header className="mx-auto flex max-w-[1600px] items-center justify-between px-6 py-5">
         <Link href="/">
           <ArtonLogo className="h-9" />
         </Link>

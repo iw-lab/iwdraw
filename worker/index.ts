@@ -52,6 +52,8 @@ app.use("*", async (c, next) => {
 
 // ── 상수(Supabase Edge Function 포팅) ──
 const RATE_WINDOW_MS = 5 * 60_000;
+/** 선생님이 대시보드에서 바로 그릴 때 쓰는 별명 — 학생 수에 안 센다(src/lib/nickname.ts 와 같은 값) */
+const TEACHER_NICK = "선생님";
 const RATE_MAX = 8; // 학생 join 시도 상한/윈도우
 const AUTH_RATE_MAX = 10; // 교사 로그인·가입 시도 상한/윈도우(크리덴셜 스터핑 방어)
 const AUTH_MARKER = "__AUTH__"; // join_attempts 재사용 시 교사 인증 시도 표식
@@ -340,8 +342,9 @@ app.post("/api/teacher/delete-account", requireTeacher, async (c) => {
   }
 
   // R2 작품 이미지 먼저 수집·삭제(이 교사의 모든 학급 작품). 실패해도 DB 파기는 진행.
+  // 전시용 사본(showcase_path)도 함께 — 작품마다 제 id 로 된 파일이라 남의 전시 사본은 걸리지 않는다.
   const { results } = await c.env.DB.prepare(
-    `SELECT a.image_path, a.thumb_path, a.timelapse_path
+    `SELECT a.image_path, a.thumb_path, a.timelapse_path, a.showcase_path
        FROM artworks a JOIN classes c ON a.class_id = c.id
       WHERE c.teacher_id = ?`,
   )
@@ -350,9 +353,10 @@ app.post("/api/teacher/delete-account", requireTeacher, async (c) => {
       image_path: string;
       thumb_path: string;
       timelapse_path: string | null;
+      showcase_path: string | null;
     }>();
   const keys = (results ?? [])
-    .flatMap((r) => [r.image_path, r.thumb_path, r.timelapse_path])
+    .flatMap((r) => [r.image_path, r.thumb_path, r.timelapse_path, r.showcase_path])
     .filter((k): k is string => typeof k === "string" && k.length > 0);
   if (keys.length) {
     // R2 delete는 배치 1000개 상한 — 초과 시 청크(대량 작품 교사 방어).
@@ -410,6 +414,9 @@ app.post("/api/teacher/delete-account", requireTeacher, async (c) => {
     return c.json({ error: "delete_failed" }, 500);
   }
 
+  // 전시관 목록 캐시·비상 목록에서도 바로 빠지게
+  await dropShowcaseCache(c, c.req.url);
+
   // 세션 쿠키 무효화
   const secure = new URL(c.req.url).protocol === "https:";
   c.header(
@@ -431,7 +438,7 @@ app.get("/api/classes", requireTeacher, async (c) => {
   // expiring_soon = 삭제 30일 이내 작품 수(created_at ≤ now−150일). 대시보드 임박 배너용.
   const warnBefore = Date.now() - (RETENTION_MS - WARN_MS);
   const { results } = await c.env.DB.prepare(
-    `SELECT c.id, c.name, c.code, c.is_active, c.created_at, COUNT(s.id) AS student_count,
+    `SELECT c.id, c.name, c.code, c.is_active, c.created_at, COUNT(CASE WHEN s.nickname <> '${TEACHER_NICK}' THEN s.id END) AS student_count,
        (SELECT COUNT(*) FROM artworks a WHERE a.class_id = c.id AND a.created_at <= ?) AS expiring_soon
      FROM classes c LEFT JOIN students s ON s.class_id = c.id
      WHERE c.teacher_id = ?
@@ -590,14 +597,14 @@ app.delete("/api/artworks/:id", requireTeacher, async (c) => {
   const teacherId = c.get("teacherId");
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(
-    `SELECT a.image_path, a.thumb_path, a.timelapse_path
+    `SELECT a.image_path, a.thumb_path, a.timelapse_path, a.showcase_path
      FROM artworks a JOIN classes cl ON cl.id = a.class_id
      WHERE a.id = ? AND cl.teacher_id = ?`,
   )
     .bind(id, teacherId)
-    .first<{ image_path: string; thumb_path: string; timelapse_path: string | null }>();
+    .first<{ image_path: string; thumb_path: string; timelapse_path: string | null; showcase_path: string | null }>();
   if (!row) return c.json({ error: "not_found" }, 404);
-  const paths = [row.image_path, row.thumb_path, ...(row.timelapse_path ? [row.timelapse_path] : [])];
+  const paths = [row.image_path, row.thumb_path, row.timelapse_path, row.showcase_path].filter((p): p is string => !!p);
   try {
     await Promise.all(paths.map((p) => c.env.BUCKET.delete(p)));
   } catch {
@@ -782,16 +789,27 @@ app.put("/api/artworks/:id/showcase-image", requireTeacher, async (c) => {
   const teacherId = c.get("teacherId");
   const id = c.req.param("id");
   const owned = await c.env.DB.prepare(
-    "SELECT a.id FROM artworks a JOIN classes cl ON cl.id = a.class_id WHERE a.id = ? AND cl.teacher_id = ?",
-  ).bind(id, teacherId).first();
+    "SELECT a.created_at, a.showcase_path FROM artworks a JOIN classes cl ON cl.id = a.class_id WHERE a.id = ? AND cl.teacher_id = ?",
+  ).bind(id, teacherId).first<{ created_at: number; showcase_path: string | null }>();
   if (!owned) return c.json({ error: "not_found" }, 404);
+  // 선생님이 가린 판(created_at) — 그 사이 학생이 다시 냈으면 옛 그림을 가린 사본이 새 그림에 붙어 다음 걸기 때 나간다(2026-12-25).
+  //   옛 화면은 안 보내므로 없으면 넘어간다(걸기 PATCH 의 ver 와 같은 규칙)
+  const ver = c.req.query("ver");
+  if (ver != null && Number(ver) !== owned.created_at) return c.json({ error: "changed" }, 409);
   const buf = new Uint8Array(await c.req.arrayBuffer());
   if (!buf.length || buf.length > 800_000) return c.json({ error: "size" }, 413);
   const webp = buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45, png = buf[0] === 0x89 && buf[1] === 0x50;
   if (!webp && !png) return c.json({ error: "type" }, 415);
   const key = `showcase/${id}.${webp ? "webp" : "png"}`;
   await c.env.BUCKET.put(key, buf, { httpMetadata: { contentType: webp ? "image/webp" : "image/png" } });
-  await c.env.DB.prepare("UPDATE artworks SET showcase_path = ?, showcase_replay = 0 WHERE id = ?").bind(key, id).run();   /* 가린 그림 = 과정은 안 나간다 */
+  // 읽고 올리는 사이 다시 냈으면 붙이지 않는다(created_at 이 그대로일 때만)
+  const put = await c.env.DB.prepare("UPDATE artworks SET showcase_path = ?, showcase_replay = 0 WHERE id = ? AND created_at = ?").bind(key, id, owned.created_at).run();   /* 가린 그림 = 과정은 안 나간다 */
+  if (!put.meta.changes) {
+    await c.env.BUCKET.delete(key).catch(() => undefined);
+    return c.json({ error: "changed" }, 409);
+  }
+  // 지난번 사본이 다른 확장자였으면(webp ↔ png) 이제 아무도 안 가리키므로 지운다
+  if (owned.showcase_path && owned.showcase_path !== key) await c.env.BUCKET.delete(owned.showcase_path).catch(() => undefined);
   await dropShowcaseCache(c, c.req.url, id);
   return c.json({ ok: true });
 });
@@ -1462,16 +1480,16 @@ async function purgeExpiredArtworks(env: Env): Promise<{ deleted: number }> {
 
   for (let i = 0; i < MAX_BATCHES; i++) {
     const { results } = await env.DB.prepare(
-      "SELECT id, image_path, thumb_path, timelapse_path FROM artworks WHERE created_at < ? LIMIT ?",
+      "SELECT id, image_path, thumb_path, timelapse_path, showcase_path, showcase_at FROM artworks WHERE created_at < ? LIMIT ?",
     )
       .bind(cutoff, BATCH)
-      .all<{ id: string; image_path: string; thumb_path: string; timelapse_path: string | null }>();
+      .all<{ id: string; image_path: string; thumb_path: string; timelapse_path: string | null; showcase_path: string | null; showcase_at: number | null }>();
     const rows = results ?? [];
     if (rows.length === 0) break;
 
     // R2 키 수집 + 빈 값 방어(손상 행 하나가 배치 전체를 막는 poison pill 방지)
     const keys = rows
-      .flatMap((r) => [r.image_path, r.thumb_path, r.timelapse_path])
+      .flatMap((r) => [r.image_path, r.thumb_path, r.timelapse_path, r.showcase_path])
       .filter((k): k is string => typeof k === "string" && k.length > 0);
     try {
       await env.BUCKET.delete(keys); // 존재하지 않는 키는 무시(멱등). 실패 시 throw.
@@ -1491,6 +1509,8 @@ async function purgeExpiredArtworks(env: Env): Promise<{ deleted: number }> {
       env.DB.prepare(`DELETE FROM artworks WHERE created_at < ? AND id IN (${ph})`).bind(cutoff, ...ids),
     ]);
     deleted += res[1]?.meta.changes ?? rows.length;
+    // 걸려 있던 작품이 지워졌으면 비상 목록도 비운다(다음 정상 목록이 새로 적는다)
+    if (rows.some((r) => r.showcase_at != null)) await env.BUCKET.delete(LAST_GOOD).catch(() => {});
     if (rows.length < BATCH) break;
   }
   return { deleted };

@@ -180,10 +180,10 @@ export async function clearShowcaseFlag(id: string): Promise<boolean> {
 }
 
 /** 전시관에만 보일 «이름 가린 사본» 올리기(학생 원본·학급 썸네일은 그대로) — 성공하면 true */
-export async function uploadShowcaseImage(id: string, img: Blob): Promise<boolean> {
+export async function uploadShowcaseImage(id: string, img: Blob, ver: number): Promise<boolean> {
   if (!hasBackend()) return false;
   try {
-    const res = await apiFetch(`/artworks/${id}/showcase-image`, { method: "PUT", headers: { "Content-Type": img.type || "image/webp" }, body: img });
+    const res = await apiFetch(`/artworks/${id}/showcase-image?ver=${ver}`, { method: "PUT", headers: { "Content-Type": img.type || "image/webp" }, body: img });
     return res.ok;
   } catch {
     return false;
@@ -254,9 +254,14 @@ export async function clearClassAssignment(classId: string): Promise<void> {
 
 /* 작품 이미지 URL — same-origin Worker가 교사 쿠키로 소유 검증 후 R2에서 스트리밍.
  * <img src>로 쓰면 same-origin이라 세션 쿠키가 자동 전송된다(Supabase signed URL 대체). */
-export async function signedUrl(path: string): Promise<string | null> {
+/**
+ * @param version 작품의 created_at. 같은 그림을 다시 내면 R2 경로는 그대로고 내용만 바뀌는데 브라우저는 10분 동안
+ *   옛 그림을 보여 준다 — 선생님이 «옛 그림»으로 이름을 확인하고 새 그림이 전시됐다(2026-12-25 실측).
+ *   저장 시각을 주소에 얹어 판마다 다른 주소로 만든다(학생 쪽 fetchStudentImage 와 같은 방식).
+ */
+export async function signedUrl(path: string, version: number): Promise<string | null> {
   if (!hasBackend()) return null;
-  return `/api/artwork/file?path=${encodeURIComponent(path)}`;
+  return `/api/artwork/file?path=${encodeURIComponent(path)}&v=${version}`;
 }
 
 /** 걸기 창이 미리 고를 시·도 — 전에 고른 값(last) 또는 접속 위치(net) · 모르면 "" */

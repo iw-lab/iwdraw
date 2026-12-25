@@ -16,6 +16,9 @@ import {
 import { ClassGallery } from "./class-gallery";
 import { ShowcaseGuide } from "./showcase-guide";
 import { AssignmentModal } from "./assignment-modal";
+import { joinClass } from "@/lib/join-client";
+import { TEACHER_NICK } from "@/lib/nickname";
+import { clearStudentSession, getStudentSession } from "@/lib/student-session";
 
 const GALLERY_PARAM = "gallery";
 
@@ -34,6 +37,23 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
   const [assignOf, setAssignOf] = useState<ClassRow | null>(null);
   const [origin, setOrigin] = useState("");
   const [showDelete, setShowDelete] = useState(false);
+
+  /* 우리 반에 그리기 — 코드를 다시 치지 않고 «선생님»으로 바로 들어간다(2026-07-16 사용자 «교사도 학급 코드를 가지고
+   * 그릴 수 있게, 지금은 또 나가서 코드를 입력해야»). 저장하면 우리 반 갤러리에 걸린다.
+   * 함께 그리기를 끝낼 때(2026-10-07) 이 길까지 같이 사라졌었다. */
+  const [drawBusy, setDrawBusy] = useState<string | null>(null);
+  const [drawError, setDrawError] = useState<{ id: string; text: string } | null>(null);
+  const drawInClass = async (c: ClassRow) => {
+    setDrawBusy(c.id);
+    setDrawError(null);
+    const res = await joinClass(c.code, TEACHER_NICK, true);
+    if (res.ok) return router.push("/draw?mode=sketch");
+    setDrawBusy(null);
+    setDrawError({ id: c.id, text: res.error ?? "들어가지 못했어요" });
+  };
+  useEffect(() => {
+    if (getStudentSession()?.teacher) clearStudentSession(); // 그리다 돌아왔다 — 다른 화면에서 «선생님» 학생으로 남지 않게
+  }, []);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -99,7 +119,7 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="mx-auto w-full max-w-[1600px]">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="font-display text-2xl text-ink">내 학급</h1>
         <button onClick={onSignOut} className="text-sm text-ink-faint hover:text-ink-soft">
@@ -142,7 +162,7 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
           아직 학급이 없어요. 위에서 학급을 만들어 보세요.
         </Card>
       ) : (
-        <div className="grid gap-4">
+        <div className={`grid gap-4 ${classes.length > 1 ? "xl:grid-cols-2" : ""}`}>
           {classes.map((c) => (
             <Card key={c.id}>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -171,6 +191,15 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
                 <Button size="md" tone="sky" onClick={() => setBig(c)}>
                   📺 큰 화면으로 보여주기
                 </Button>
+                <Button
+                  size="md"
+                  tone="leaf"
+                  onClick={() => void drawInClass(c)}
+                  disabled={drawBusy !== null || !c.is_active}
+                  title={c.is_active ? "학급 코드를 다시 치지 않고 «선생님»으로 들어가요 — 저장하면 우리 반 갤러리에 걸려요" : "잠근 학급이에요 — «열기»를 누르면 들어갈 수 있어요"}
+                >
+                  {drawBusy === c.id ? "들어가는 중…" : "🎨 우리 반에 그리기"}
+                </Button>
                 <Button size="md" tone="ghost" onClick={() => openGallery(c)}>
                   🖼️ 갤러리
                 </Button>
@@ -198,6 +227,9 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
                   {c.is_active ? "⏸️ 잠그기" : "▶️ 열기"}
                 </Button>
               </div>
+              {drawError?.id === c.id && (
+                <p className="mt-2 text-sm font-semibold text-danger" role="status">{drawError.text}</p>
+              )}
             </Card>
           ))}
         </div>
@@ -244,22 +276,24 @@ function BigCodeModal({
   const joinUrl = `${origin}/join?code=${klass.code}`;
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/80 p-6"
+      className="fixed inset-0 z-50 grid place-items-center bg-ink/80 p-3 sm:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
     >
-      <div className="rounded-bubble bg-paper p-10 text-center shadow-lift" onClick={(e) => e.stopPropagation()}>
-        <p className="font-display text-2xl text-ink-soft">{klass.name}</p>
-        <p className="mt-4 text-ink-soft">아트온에 접속해서 코드를 입력하세요</p>
-        <div className="my-6 font-display text-8xl tracking-[0.2em] text-coral">{klass.code}</div>
+      {/* 전자칠판은 크게, 폰은 화면 폭에 맞춰 — 코드 여섯 글자가 잘리면 이 창은 쓸모가 없다(2026-12-25 실측 390 화면에서 592px) */}
+      <div className="max-h-[calc(100dvh-1.5rem)] max-w-full overflow-y-auto rounded-bubble bg-paper px-5 py-6 text-center shadow-lift sm:p-10" onClick={(e) => e.stopPropagation()}>
+        <p className="break-keep font-display text-xl text-ink-soft sm:text-2xl">{klass.name}</p>
+        <p className="mt-2 text-ink-soft sm:mt-4">아트온에 접속해서 코드를 입력하세요</p>
+        {/* 글자 뒤 간격이 오른쪽에만 붙어 왼쪽으로 치우친다 — 같은 만큼 왼쪽을 민다 */}
+        <div className="my-4 whitespace-nowrap pl-[0.2em] font-display text-[clamp(2rem,11.5vw,6rem)] leading-tight tracking-[0.2em] text-coral sm:my-6">{klass.code}</div>
         <div className="flex justify-center">
           <QrCode value={joinUrl} size={240} />
         </div>
         <p className="mt-4 text-ink-faint">{origin.replace(/^https?:\/\//, "")}/join</p>
         <button
           onClick={onClose}
-          className="pressable mt-8 rounded-card bg-ink px-8 py-3 font-display text-white"
+          className="pressable mt-5 rounded-card bg-ink px-8 py-3 font-display text-white sm:mt-8"
         >
           닫기
         </button>

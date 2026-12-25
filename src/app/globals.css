@@ -212,12 +212,12 @@ button,
   }
 }
 
-/* ⋯ 메뉴 속 샌드아트 — 폰(⋯ 메뉴가 열리는 크기)에서만 */
-.editor-more-sand {
+/* ⋯ 메뉴 속 샌드아트·우리 반 갤러리 — 폰(⋯ 메뉴가 열리는 크기)에서만. 넓은 화면엔 헤더에 따로 있다 */
+.editor-more-phone {
   display: none !important;
 }
 @media (max-width: 639px), (max-height: 559px) {
-  .editor-more-sand {
+  .editor-more-phone {
     display: flex !important;
   }
 }
@@ -253,7 +253,7 @@ button,
     &[data-open="true"] > .editor-more-content {
       display: grid;
     }
-    & .editor-more-content button {
+    & .editor-more-content :is(button, a) {
       justify-content: flex-start;
       width: 100%;
     }
@@ -303,7 +303,7 @@ button,
       flex: 0 1 48px;
       min-width: 40px !important; /* .touch-target 의 min-width 48 을 이긴다 — 폰 헤더 탭만 */
     }
-    /* 그리기 화면 폰 헤더엔 모드 탭 넷만 — 다섯째(샌드아트)는 ⋯ 메뉴로(.editor-more-sand). 샌드아트 화면은 탭이 둘째 줄이라 다섯 다 둔다 */
+    /* 그리기 화면 폰 헤더엔 모드 탭 넷만 — 다섯째(샌드아트)는 ⋯ 메뉴로(.editor-more-phone). 샌드아트 화면은 탭이 둘째 줄이라 다섯 다 둔다 */
     & .editor-modes:not(.sand-modes) [data-mode="sand"] {
       display: none;
     }

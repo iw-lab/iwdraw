@@ -153,6 +153,10 @@ export class SandEngine {
   get empty() {
     return this.ops.length === 0 && !this.base;
   }
+  /** 기록 하나의 지금 상태 — 되돌려졌으면 undone, 접혔거나(base) 새 획에 잘렸으면 gone */
+  opState(op: SandOp): "in" | "undone" | "gone" {
+    return this.ops.includes(op) ? "in" : this.redoOps.includes(op) ? "undone" : "gone";
+  }
 
   on(fn: Listener): () => void {
     this.listeners.add(fn);

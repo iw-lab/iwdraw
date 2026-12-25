@@ -21,8 +21,9 @@ import { ArtonLogo } from "@/components/arton-logo";
 import { Icon } from "./icons";
 import { hasBackend } from "@/lib/backend";
 import { takeEntryHint, takeSaveHint } from "@/lib/class-hint";
-import { TitleAsk, Toast } from "./SaveUi";
+import { ClassJoinToast, TitleAsk, Toast } from "./SaveUi";
 import { genDraftId } from "@/lib/draft-id";
+import { DraftLineage } from "@/lib/draft-lineage";
 import { startPerfBeacon } from "@/lib/perf-beacon";
 import { learnTier } from "@/lib/perf-tier";
 import {
@@ -109,6 +110,16 @@ function recallDraft(): string | null {
   }
 }
 
+
+/** 도안·원본(잠금 층)을 뺀 그림 층이 모두 비었나 — [전체 지우기] 직후에만 부른다(픽셀을 읽는다) */
+function isPaperBlank(engine: ArtEngine): boolean {
+  return engine.getLayers().list.every((l) => {
+    if (l.isLineart || l.isBase) return true;
+    const d = l.ctx.getImageData(0, 0, engine.width, engine.height).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 8) return false;
+    return true;
+  });
+}
 
 /*
  * 헤더 라벨(글자)을 켤지 끌지를 **뷰포트 폭이 아니라 실측**으로 정한다.
@@ -275,6 +286,14 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
   // 이 그리기 세션의 익명 토큰 — 저장 때 서버로 보내면 서버가 같은 토큰의 자기 행을 덮어쓴다.
   // 새 그림(리셋)·다른 도안 진입 시 새 토큰으로 갈려, 진짜 다른 작품은 별개로 남는다.
   const draftIdRef = useRef<string>(genDraftId());
+  // [전체 지우기]로 판을 비우고 새로 그리면 새 작품, 되돌리면 앞 작품(lib/draft-lineage)
+  const lineageRef = useRef<DraftLineage<object> | null>(null);
+  const lineage = (lineageRef.current ??= new DraftLineage<object>(draftIdRef.current));
+  /** 갤러리에 낸 적 있는 토큰 — 이어 그리기 짝(DRAFT_KEY)은 낸 작품에만 남긴다 */
+  const sentRef = useRef(new Set<string>());
+  const startDraft = (id: string) => {
+    draftIdRef.current = lineage.reset(id);
+  };
   const mode = useEditor((s) => s.mode);
   const juniorMode = useEditor((s) => s.juniorMode);
   const toggleJunior = useEditor((s) => s.toggleJunior);
@@ -339,7 +358,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
     setConfirmNew(false);
     // 새 그림 = 새 그리기 세션 → 다음 저장은 별개 작품(이어그리기 짝도 끊는다)
-    draftIdRef.current = genDraftId();
+    startDraft(genDraftId());
     rememberDraft(null);
     newDrawing(); // 픽셀·히스토리·무비 로그·자동저장 초기화(잠금 레이어는 남는다)
     if (!lineart && !base) return;
@@ -450,6 +469,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
           const thumb = await exportThumb(layers, engine.width, engine.height);
           // 같은 그림 재저장이면 같은 draft 토큰으로 → 서버가 자기 행을 덮어써 최신본만 남김.
           await onSave!(image, thumb, draftId, title);
+          sentRef.current.add(draftId);
           // 이 그림 = 갤러리의 그 행. 이어그리기로 돌아오면 되살린다. 저장 도중 새 그림으로
           // 갈렸다면 자동저장은 이미 다른 그림이므로 짝을 갱신하지 않는다.
           if (draftIdRef.current === draftId) rememberDraft(draftId);
@@ -502,6 +522,39 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
     if (t) setTitle(t);
     void handleExport("submit", t);
   };
+
+  /* 지우고 새로 그린 그림이 먼저 낸 작품을 덮어쓰지 않게 — 획·지우기·되돌리기 뒤마다 «지금 판이 어느 작품인가»를 맞춘다.
+   * 엔진은 historyChange 를 먼저 알리고 기록(recorder)을 나중에 옮긴다 → 같은 일이 끝난 뒤(microtask)에 읽는다. */
+  useEffect(() => {
+    if (!engine) return;
+    let alive = true;
+    let queued = false;
+    const settle = () => {
+      queued = false;
+      if (!alive || engineRef.current !== engine) return;
+      const log = engine.getRecorder().getLog();
+      const last = log[log.length - 1];
+      if ((last?.extra as { clear?: boolean } | undefined)?.clear && !lineage.has(last) && isPaperBlank(engine)) {
+        lineage.cleared(last);
+        setTitle(""); // 새 작품에 앞 작품 제목이 미리 채워지지 않게
+      }
+      const redoable = useEditor.getState().canRedo;
+      const id = lineage.sync((k) => (log.includes(k as (typeof log)[number]) ? "in" : redoable ? "undone" : "gone"));
+      if (id === draftIdRef.current) return;
+      draftIdRef.current = id;
+      // 새로고침 뒤 [이어 그리기]가 엉뚱한 작품을 덮지 않게 짝도 같이 옮긴다
+      rememberDraft(sentRef.current.has(id) ? id : null);
+    };
+    const off = engine.on("historyChange", () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(settle);
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [engine, lineage]);
 
   const [moreOpen, setMoreOpen] = useState(false);
   // 전체화면 — 폰 브라우저 주소창·아래 막대가 그림판을 1/3 가까이 먹는다(2026-10-14 사용자 폰 제보).
@@ -563,7 +616,8 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
     const soft = softRestoreRef.current;
     if (!restoreAt || !soft) return;
     softRestoreRef.current = null;
-    draftIdRef.current = soft.draftId; // 같은 작품 — 갤러리에 보내면 그 행을 덮어쓴다
+    startDraft(soft.draftId); // 같은 작품 — 갤러리에 보내면 그 행을 덮어쓴다
+    if (recallDraft() === soft.draftId) sentRef.current.add(soft.draftId);
     // ⚠️ dismissRestore() 금지 — 배너를 접으면서 저장본을 지운다(purge). 복원보다 먼저 지워져 빈 캔버스가 됐다(시험 실측)
     useEditor.setState({ restoreAvailable: null });
     const eng = engineRef.current;
@@ -777,6 +831,13 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
             ⋯
           </button>
           <div className="editor-more-content">
+            {/* 폰에선 헤더의 갤러리 링크가 감춰진다 — 여기가 우리 반 갤러리로 가는 길(2026-12-25 실측: 폰에서 길 0개) */}
+            {galleryHref && (
+              <Link href={galleryHref} className={`editor-more-phone ${iconBtn}`} data-testid="more-gallery">
+                <span className="leading-none">🖼️</span>
+                <span className="hdr-label">우리 반 갤러리</span>
+              </Link>
+            )}
             {/* 도안·이어그리기 원본이 있으면 캔버스 비율이 그 그림에 묶여 있어 방향 전환이
                 아무 일도 하지 않는다(CanvasStage가 이미지 비율을 쓴다) — 라벨만 가로↔세로로
                 바뀌는 죽은 버튼이었다(2026-07-25). 아예 감춘다. */}
@@ -813,8 +874,8 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
               </span>
             </button>
             {/* 샌드아트 — 폰에서만 여기(헤더 모드 탭 다섯 개가 412px 헤더에 안 들어가 다섯째가 삐져나갔다 · 2026-11-04 사용자 폰).
-                태블릿·PC 는 모드 탭에 있고 이 단추는 감춘다(globals.css .editor-more-sand) */}
-            <Link href="/sand" className={`editor-more-sand ${iconBtn}`} aria-label="샌드아트" data-testid="more-sand">
+                태블릿·PC 는 모드 탭에 있고 이 단추는 감춘다(globals.css .editor-more-phone) */}
+            <Link href="/sand" className={`editor-more-phone ${iconBtn}`} aria-label="샌드아트" data-testid="more-sand">
               <Icon name="sand" className="h-5 w-5" />
               <span className="hdr-label">샌드아트</span>
             </Link>
@@ -850,7 +911,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
               aria-pressed={juniorMode}
               aria-label="저학년 모드"
               title="저학년 모드: 도구를 쉬운 것만 보여줘요"
-              className={`pressable touch-target flex items-center gap-1 rounded-control px-3 py-2 text-sm font-semibold ${
+              className={`pressable touch-target flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-3 py-2 text-sm font-semibold ${
                 juniorMode ? "bg-coral-soft text-coral-deep ring-2 ring-coral/60 ring-inset" : "bg-transparent text-ink-soft hover:bg-surface-2"
               }`}
             >
@@ -906,7 +967,10 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
             // 되살린 그림은 저장했던 그 작품 — 짝지어둔 draft 토큰을 되살려 갤러리에 중복으로
             // 쌓이지 않게 한다(없으면 그냥 새 작품으로 남는다).
             const prev = recallDraft();
-            if (prev) draftIdRef.current = prev;
+            if (prev) {
+              startDraft(prev);
+              sentRef.current.add(prev);
+            }
             void engineRef.current?.restore();
           }}
           onDismiss={dismissRestore}
@@ -947,7 +1011,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
               setEngine(e);
               // 재마운트(다른 도안·재진입·가로세로 전환)는 빈 캔버스로 시작한다 → 항상 새 토큰.
               // 이어그리기로 되살린 경우에만 RestoreBanner가 옛 토큰을 되돌려준다.
-              draftIdRef.current = genDraftId();
+              startDraft(genDraftId());
             }}
           />
           {perfHud && <PerfHud />}
@@ -1021,21 +1085,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
         <Toast>🖼️ 다 그리면 &ldquo;갤러리로 보내기&rdquo; — 파일로 갖고 싶으면 &ldquo;내 기기에 저장&rdquo;</Toast>
       )}
       {classHint && !saving && !downloading && (
-        <Toast tone="ink">
-          <span className="flex items-center gap-3">
-            <span>
-              🏫 학급 코드로 입장하면 그림을 <b>우리 반 갤러리</b>에 전시할 수 있어요
-            </span>
-            <Link
-              href={joinHref}
-              onClick={() => setClassHint(false)}
-              className="pressable shrink-0 rounded-full bg-white px-3 py-1 text-sm font-bold text-ink"
-              data-testid="class-join-toast-link"
-            >
-              입장하기
-            </Link>
-          </span>
-        </Toast>
+        <ClassJoinToast href={joinHref} onJoin={() => setClassHint(false)} />
       )}
       {saveError && <Toast>😢 저장하지 못했어요 — 잠시 후 다시 눌러 주세요</Toast>}
       {saving && <Toast>우리 반 갤러리로 보내는 중…</Toast>}

@@ -12,6 +12,8 @@ export interface StudentSession {
   nickname: string;
   classCode: string;
   room?: string;
+  /** 선생님이 대시보드에서 «우리 반에 그리기»로 들어왔다 — 나가면 대시보드로 */
+  teacher?: boolean;
 }
 
 const KEY = "arton.student";

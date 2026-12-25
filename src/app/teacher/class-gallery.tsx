@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui";
-import { renderPrintSheet, type PrintItem } from "@/engine/export/PrintSheet";
 import { printImageA4, downloadImage } from "@/lib/print";
+import { openPrintWindow, printBook } from "@/lib/print-book";
+import { TEACHER_NICK } from "@/lib/nickname";
 import { groupByDay } from "@/lib/day-group";
-import { GALLERY_GRID, GallerySizeControl, useGallerySize } from "@/components/gallery-size";
+import { GALLERY_GRID, GALLERY_GRID_WIDE, GallerySizeControl, useGallerySize } from "@/components/gallery-size";
 import {
   deleteArtwork,
   listArtworks,
@@ -72,7 +73,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
     if (on && !checked) { setAsking(a); return; }
     setShowing(a.id);
     let ok = true;
-    if (on && cover) ok = await uploadShowcaseImage(a.id, cover);
+    if (on && cover) ok = await uploadShowcaseImage(a.id, cover, a.created_at);
     if (ok) ok = await setShowcase(a.id, on, checked, sido, replay, a.created_at);
     setShowing(null);
     if (ok) setItems((prev) => prev.map((x) => (x.id === a.id ? { ...x, showcase_at: on ? Date.now() : null, showcase_report: null, showcase_flag: null, showcase_flags: 0 } : x)));
@@ -92,14 +93,14 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
   const refresh = useCallback(async () => {
     setLoading(true);
     const [list, roster] = await Promise.all([listArtworks(klass.id), listStudents(klass.id)]);
+    // 그림 주소와 목록(판 번호)은 한꺼번에 바꾼다 — 어긋나면 옛 그림을 보며 새 판을 확인하게 된다
+    const entries = await Promise.all(
+      list.map(async (a) => [a.id, (await signedUrl(a.thumb_path, a.created_at)) ?? ""] as const),
+    );
     setItems(list);
+    setUrls(Object.fromEntries(entries));
     setStudents(roster);
     setLoading(false);
-    // 썸네일 서명 URL 병렬 로드
-    const entries = await Promise.all(
-      list.map(async (a) => [a.id, (await signedUrl(a.thumb_path)) ?? ""] as const),
-    );
-    setUrls(Object.fromEntries(entries));
   }, [klass.id]);
   refreshRef.current = refresh;
 
@@ -123,7 +124,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
     }
     // 연달아 다른 작품을 클릭해도 늦게 도착한 응답이 최신 선택을 덮지 않게 가드
     let stale = false;
-    void signedUrl(big.image_path).then((u) => {
+    void signedUrl(big.image_path, big.created_at).then((u) => {
       if (!stale) setBigUrl(u ?? urls[big.id] ?? null);
     });
     return () => {
@@ -133,38 +134,41 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
 
   const dayGroups = groupByDay(items, (a) => a.created_at);
 
+  const [printNote, setPrintNote] = useState<string | null>(null);
   const printAll = async () => {
+    // ⚠️ 창은 누른 «그 순간» 연다(await 앞) — 그림을 다 받고 열면 5초가 지나 팝업 차단에 걸린다
+    const win = openPrintWindow(`${klass.name} 작품집`);
+    if (!win) return;
     setPrinting(true);
+    setPrintNote(null);
     try {
-      const printItems: PrintItem[] = [];
-      for (const a of items) {
-        const url = (await signedUrl(a.image_path)) ?? urls[a.id];
-        if (!url) continue;
-        const img = await loadImg(url);
-        printItems.push({ image: img, nickname: a.nickname ?? "학생" });
-      }
-      if (printItems.length === 0) return;
-      const canvas = renderPrintSheet(printItems, { title: klass.name, cols: 2, rows: 3 });
-      const win = window.open("");
-      if (win) {
-        win.document.write(
-          `<img src="${canvas.toDataURL("image/png")}" style="width:100%" onload="print()"/>`,
-        );
-      }
+      const { failed } = await printBook(
+        win,
+        klass.name,
+        items.map((a) => ({
+          nickname: a.nickname ?? "학생",
+          url: async () => (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id] ?? null,
+        })),
+      );
+      if (failed > 0) setPrintNote(`${failed}점은 불러오지 못해 작품집에서 빠졌어요. 다시 눌러 주세요.`);
+    } catch {
+      win.close();
+      setPrintNote("작품집을 만들지 못했어요. 잠시 후 다시 눌러 주세요.");
     } finally {
       setPrinting(false);
     }
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <div className="mb-4 flex items-center justify-between">
-        <button onClick={onBack} className="pressable rounded-card px-2 text-xl" aria-label="뒤로">
+    <div className="mx-auto w-full max-w-[1600px]">
+      {/* 폰(390)에선 한 줄에 안 들어간다 — 학급 이름 줄 아래로 도구를 내린다(2026-12-25 실측 60px 넘침) */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <button onClick={onBack} className="pressable min-w-0 truncate rounded-card px-2 text-left text-xl" aria-label="뒤로">
           ← {klass.name}
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <GallerySizeControl size={size} onChange={setSize} />
-          <Button size="md" tone="sky" onClick={printAll} disabled={printing}>
+          <Button size="md" tone="sky" onClick={printAll} disabled={printing || items.length === 0}>
             {printing ? "준비 중…" : "🖨️ 작품집 인쇄"}
           </Button>
         </div>
@@ -173,6 +177,11 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
       {delError && (
         <p className="mb-3 rounded-card bg-danger-soft px-4 py-2 text-sm font-semibold text-danger" role="status">
           작품을 삭제하지 못했어요. 잠시 후 다시 시도해 주세요.
+        </p>
+      )}
+      {printNote && (
+        <p className="mb-3 rounded-card bg-danger-soft px-4 py-2 text-sm font-semibold text-danger" role="status">
+          {printNote}
         </p>
       )}
       {dlError && (
@@ -185,7 +194,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
         <ShowcaseDialog
           src={urls[asking.id]}
           replay={asking.mode === "sand" && asking.timelapse_path?.endsWith(".sand") ? async () => {
-            const u = await signedUrl(asking.timelapse_path!);
+            const u = await signedUrl(asking.timelapse_path!, asking.created_at);
             return u ? await fetch(u, { credentials: "include" }).then((r) => (r.ok ? r.blob() : null)) : null;
           } : null}
           onCancel={() => setAsking(null)}
@@ -213,7 +222,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
             className="pressable flex w-full items-center justify-between px-4 py-3 text-left"
           >
             <span className="font-display text-base text-ink">
-              👧 우리 반 별명 <span className="text-sm font-normal text-ink-faint">{students.length}명</span>
+              👧 우리 반 별명 <span className="text-sm font-normal text-ink-faint">{students.filter((s) => s.nickname !== TEACHER_NICK).length}명</span>
             </span>
             <span className="text-ink-faint">{rosterOpen ? "▲ 접기" : "▼ 펼치기"}</span>
           </button>
@@ -269,7 +278,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
               📅 {g.label}
               <span className="text-sm font-normal text-ink-faint">{g.items.length}점</span>
             </h2>
-            <div className={`grid gap-3 ${GALLERY_GRID[size]}`}>
+            <div className={`grid gap-3 ${GALLERY_GRID[size]} ${GALLERY_GRID_WIDE[size]}`}>
               {g.items.map((a) => (
             <div key={a.id} className="group relative overflow-hidden rounded-card bg-paper shadow-soft">
               <button
@@ -303,7 +312,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
                 <button
                   type="button"
                   onClick={async () => {
-                    const url = (await signedUrl(a.image_path)) ?? urls[a.id];
+                    const url = (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id];
                     const base = `${a.nickname ?? "학생"}_${dayStamp(a.created_at)}`;
                     if (url) {
                       const ok = await downloadImage(url, base);
@@ -323,7 +332,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
                 <button
                   type="button"
                   onClick={async () => {
-                    const url = (await signedUrl(a.image_path)) ?? urls[a.id];
+                    const url = (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id];
                     if (url) printImageA4(url, a.nickname ?? "학생");
                   }}
                   aria-label={`${a.nickname ?? "학생"} 작품 인쇄`}
@@ -444,7 +453,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
                 <SandReplay
                   key={big.id}
                   load={async () => {
-                    const u = await signedUrl(big.timelapse_path!);
+                    const u = await signedUrl(big.timelapse_path!, big.created_at);
                     if (!u) return null;
                     const r = await fetch(u, { credentials: "include" });
                     return r.ok ? await r.blob() : null;
@@ -470,14 +479,4 @@ function dayStamp(ms: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function loadImg(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("이미지 로드 실패"));
-    img.src = url;
-  });
 }

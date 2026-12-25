@@ -16,6 +16,13 @@ export const GALLERY_GRID: Record<GallerySize, string> = {
   lg: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
 };
 
+/** 폭을 넓게 쓰는 교사 갤러리(1600px)만 — 큰 모니터에서 카드가 거대해지지 않게 열을 더한다 */
+export const GALLERY_GRID_WIDE: Record<GallerySize, string> = {
+  sm: "2xl:grid-cols-9",
+  md: "2xl:grid-cols-6",
+  lg: "2xl:grid-cols-4",
+};
+
 const STORAGE_KEY = "arton.gallerySize";
 
 export function useGallerySize(): [GallerySize, (s: GallerySize) => void] {

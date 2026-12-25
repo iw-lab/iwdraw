@@ -11,16 +11,19 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { SandEngine, isSandSaved } from "@/sand/SandEngine";
 import { BRIGHT_MAX, BRIGHT_MIN, LIGHTS, SANDS, clampBright, lookOf } from "@/sand/SandRender";
-import type { SandTool } from "@/sand/SandSim";
+import type { SandOp, SandTool } from "@/sand/SandSim";
 import { SandAudio } from "@/sand/sandAudio";
 import { encodeRecord } from "@/sand/sandRecord";
 import { startPerfBeacon } from "@/lib/perf-beacon";
 import { loadPref, loadSand, savePref, saveSand, type SandPref } from "@/sand/sandSave";
 import { ModeTabs } from "@/components/canvas/ModeTabs";
 import { Icon, type IconName } from "@/components/canvas/icons";
-import { TitleAsk, Toast } from "@/components/canvas/SaveUi";
+import { ClassJoinToast, TitleAsk, Toast } from "@/components/canvas/SaveUi";
+import { hasBackend } from "@/lib/backend";
+import { takeEntryHint, takeSaveHint } from "@/lib/class-hint";
 import { ArtonLogo } from "@/components/arton-logo";
 import { genDraftId } from "@/lib/draft-id";
+import { DraftLineage } from "@/lib/draft-lineage";
 
 const SandMovie = dynamic(() => import("./SandMovie").then((m) => m.SandMovie), { ssr: false });
 
@@ -40,6 +43,8 @@ export interface SandEditorProps {
   who?: string;
   backHref?: string;
   galleryHref?: string;
+  /** 학급에 안 들어온 것이 확인됐다 — «학급 코드로 입장» 안내를 보인다 */
+  guest?: boolean;
 }
 
 function toBlob(c: HTMLCanvasElement, type: string, q?: number): Promise<Blob> {
@@ -56,13 +61,19 @@ function lightGlow(id: string, bright = 1) {
   };
 }
 
-export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEditorProps) {
+export function SandEditor({ onSave, who, backHref = "/", galleryHref, guest = false }: SandEditorProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SandEngine | null>(null);
   const audioRef = useRef<SandAudio | null>(null);
   const draftRef = useRef<string>("");
+  // [모두 쓸기]·[모래 쏟기]로 판을 새로 깔고 그리면 새 작품, 되돌리면 앞 작품(lib/draft-lineage)
+  const lineageRef = useRef<DraftLineage<SandOp> | null>(null);
+  const lineage = (lineageRef.current ??= new DraftLineage<SandOp>(""));
+  const startDraft = (id: string) => {
+    draftRef.current = lineage.reset(id);
+  };
   const [ready, setReady] = useState(false);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [pref, setPref] = useState<SandPref>(() => ({ light: "warm", sand: "dark", sound: true }));
@@ -75,6 +86,22 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
   const [toast, setToast] = useState<{ text: string; tone?: "ink" | "leaf" } | null>(null);
   const [busy, setBusy] = useState(false);
   const submits = !!onSave;
+  /* 학급 안내(2026-09-02 사용자 «학급코드로 들어가지 않았을 때 알림») — 그리기 화면과 같은 규칙: 들어왔을 때 세션 1회,
+   * 내 기기에 저장한 뒤 1회, 헤더 칩은 늘. 백엔드 없는 빌드엔 학급이 없다. */
+  const classHintable = guest && hasBackend();
+  const [classHint, setClassHint] = useState(false);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showClassHint = (delay = 0) => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+    hintTimer.current = setTimeout(() => {
+      setClassHint(true);
+      hintTimer.current = setTimeout(() => setClassHint(false), 6000);
+    }, delay);
+  };
+  useEffect(() => {
+    if (classHintable && takeEntryHint()) showClassHint();
+  }, [classHintable]);
+  useEffect(() => () => void (hintTimer.current && clearTimeout(hintTimer.current)), []);
 
   const flash = (text: string, tone: "ink" | "leaf" = "ink", ms = 2600) => {
     setToast({ text, tone });
@@ -155,6 +182,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
       if (Date.now() - lastSaveAt >= 10_000) flushSave();
     }, 1000);
     const off = eng.on(() => {
+      draftRef.current = lineage.sync((op) => eng.opState(op));
       setHist({ undo: eng.canUndo, redo: eng.canRedo, empty: eng.empty });
       // 3초 쉬면 저장 · 계속 그려도 10초마다는 저장(웨일북 통째 유실 교훈)
       const now = Date.now();
@@ -177,10 +205,10 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
         ok = false; // 손상본 — 빈 판으로
       }
       if (ok && saved) {
-        draftRef.current = typeof saved.draftId === "string" && saved.draftId.length > 0 && saved.draftId.length <= 64 ? saved.draftId : genDraftId();
+        startDraft(typeof saved.draftId === "string" && saved.draftId.length > 0 && saved.draftId.length <= 64 ? saved.draftId : genDraftId());
         savedVersion = eng.version;
       } else {
-        draftRef.current = genDraftId();
+        startDraft(genDraftId());
       }
       setHist({ undo: eng.canUndo, redo: eng.canRedo, empty: eng.empty });
       setReady(true);
@@ -253,18 +281,32 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
 
   const undo = () => engineRef.current?.undo();
   const redo = () => engineRef.current?.redo();
-  const fill = () => engineRef.current?.fill();
+  /** 판을 통째로 가는 일(쓸기·쏟기)을 하고, 방금 기록된 그 연산에 새 작품 표식을 단다 */
+  const replaceAll = (eng: SandEngine, run: () => void) => {
+    const before = eng.ops[eng.ops.length - 1];
+    run();
+    const op = eng.ops[eng.ops.length - 1];
+    if (!op || op === before) return; // 붓질 중이라 아무 일도 안 했다
+    draftRef.current = lineage.cleared(op);
+    setTitle("");
+  };
+  const fill = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (eng.empty) eng.fill(); // 빈 판에 처음 쏟는 것은 그리기의 시작일 뿐
+    else replaceAll(eng, () => eng.fill());
+  };
   const sweep = () => {
     const eng = engineRef.current;
     if (!eng || eng.empty) return;
-    eng.clear();
+    replaceAll(eng, () => eng.clear());
     flash("모래를 다 쓸었어요 — 되돌리기로 다시 살릴 수 있어요");
   };
   const newDrawing = () => {
     const eng = engineRef.current;
     if (!eng) return;
     eng.reset();
-    draftRef.current = genDraftId();
+    startDraft(genDraftId());
     setTitle("");
     flash("새 판을 깔았어요");
   };
@@ -284,7 +326,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
     ro.observe(el);
     void document.fonts?.ready.then(measure);
     return () => ro.disconnect();
-  }, [submits, who]);
+  }, [submits, who, classHintable]);
 
   /* 단축키: Ctrl/⌘+Z 되돌리기 · Shift+Z / Y 다시 · 1·2·3 손 고르기 */
   useEffect(() => {
@@ -322,6 +364,25 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
+  /* 폰 ⋯ 메뉴 — 바깥을 누르거나 Esc 면 닫는다(그리기 화면과 같은 규칙) */
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const out = (e: PointerEvent) => {
+      if (e.target instanceof Node && !moreRef.current?.contains(e.target)) setMoreOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", out);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", out);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [moreOpen]);
+
   const exportImage = async (kind: "submit" | "download", t?: string) => {
     const eng = engineRef.current;
     if (!eng || busy) return;
@@ -353,6 +414,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
         a.click();
         URL.revokeObjectURL(url);
         flash("내 기기에 그림 파일로 저장했어요", "leaf");
+        if (classHintable && takeSaveHint()) showClassHint(2700);
       }
     } catch {
       flash("저장하지 못했어요 — 잠시 후 다시 눌러 주세요");
@@ -396,8 +458,19 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
           </span>
         )}
         {galleryHref && (
-          <Link href={galleryHref} className="editor-context hdr-extra pressable touch-target flex shrink-0 items-center whitespace-nowrap rounded-control bg-surface-2 px-3 py-1 text-sm font-semibold text-ink-soft">
-            우리 반 갤러리
+          <Link href={galleryHref} aria-label="우리 반 갤러리" className="editor-context pressable touch-target hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-surface-2 px-3 py-1 text-sm font-semibold text-ink-soft sm:flex">
+            🖼️ <span className="hdr-extra">우리 반 갤러리</span>
+          </Link>
+        )}
+        {classHintable && (
+          <Link
+            href="/join?next=%2Fsand"
+            aria-label="학급 입장"
+            className="editor-context pressable touch-target hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-sun-soft px-3 py-1 text-sm font-semibold text-ink sm:flex"
+            title="학급 코드로 들어오면 그림을 우리 반 갤러리에 전시할 수 있어요"
+            data-testid="class-join-chip"
+          >
+            🏫 <span className="hdr-extra">학급 입장</span>
           </Link>
         )}
         {/* 폰에선 모드 탭이 둘째 줄을 다 쓴다(다섯 개 + 단추들이 한 줄에 안 들어간다) */}
@@ -416,9 +489,39 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
           <Icon name="movie" className="h-5 w-5" />
         </button>
         {submits && (
-          <button onClick={() => void exportImage("download")} disabled={busy} className="hdr-extra pressable touch-target flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-surface-2 px-3 text-sm font-semibold text-ink-soft" title="그림 파일(PNG)로 저장해요">
-            내 기기에 저장
-          </button>
+          /* 폰 = ⋯ 메뉴(우리 반 갤러리·내 기기에 저장) · 넓은 화면 = 저장 단추만 헤더에 펼친다. 그리기 화면과 같은 틀(.editor-more) */
+          <div ref={moreRef} className="editor-more" data-open={moreOpen}>
+            <button
+              type="button"
+              aria-label="더보기"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((v) => !v)}
+              className="editor-more-toggle pressable touch-target hidden items-center justify-center rounded-control text-2xl text-ink-soft hover:bg-surface-2"
+            >
+              ⋯
+            </button>
+            <div className="editor-more-content">
+              {galleryHref && (
+                <Link href={galleryHref} className="editor-more-phone pressable touch-target flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-3 py-2 text-sm font-semibold text-ink-soft hover:bg-surface-2" data-testid="more-gallery">
+                  <span className="leading-none">🖼️</span>
+                  <span className="hdr-label">우리 반 갤러리</span>
+                </Link>
+              )}
+              <button
+                onClick={() => {
+                  setMoreOpen(false);
+                  void exportImage("download");
+                }}
+                disabled={busy}
+                aria-label="내 기기에 저장"
+                className="pressable touch-target flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control px-3 py-2 text-sm font-semibold text-ink-soft hover:bg-surface-2"
+                title="그림 파일(PNG)로 저장해요"
+              >
+                <Icon name="save" className="h-5 w-5 shrink-0" />
+                <span className="hdr-extra">내 기기에 저장</span>
+              </button>
+            </div>
+          </div>
         )}
         <button
           onClick={() => (submits ? setAskTitle(true) : void exportImage("download"))}
@@ -427,7 +530,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
           aria-label={submits ? "우리 반 갤러리에 보내기" : "저장하기"}
           data-testid="sand-save"
         >
-          <Icon name="save" className="h-5 w-5" />
+          {submits ? <span className="text-lg leading-none">🖼️</span> : <Icon name="save" className="h-5 w-5" />}
           <span className="editor-save-label">{submits ? "전시하기" : "저장"}</span>
         </button>
       </header>
@@ -595,6 +698,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
       </div>
 
       {toast && <Toast tone={toast.tone}>{toast.text}</Toast>}
+      {classHint && !toast && classHintable && <ClassJoinToast href="/join?next=%2Fsand" onJoin={() => setClassHint(false)} />}
       {askTitle && (
         <TitleAsk
           initial={title}
