@@ -167,12 +167,16 @@ test("A4 정원: 같은 교실 IP 로 100명까지 · 101번째만 거절 · 있
   expect(cls.student_count).toBe(100);
 });
 
-test("A4b 재어 보기: 같은 교실에서 코드를 잘못 친 횟수가 쌓이면 맞는 코드도 막히나", async ({ browser }) => {
+test("A4b 같은 오답을 여럿이 쳐도 맞는 코드는 들어간다 · 서로 다른 코드를 찍는 것은 8번에 막힌다", async ({ browser }) => {
   const t = await mkTeacher(browser);
   const s = await mkStudentCtx(browser);
-  for (let i = 0; i < 8; i++) await joinApi(s.request, "ZZZZZ9", `오타${i}`);
-  const r = await joinApi(s.request, t.cls.code, "맞는코드");
-  log("A4b", { after8wrong: r.status(), body: await r.json() });
+  for (let i = 0; i < 30; i++) expect((await joinApi(s.request, "ZZZZZ9", `오타${i}`)).status()).toBe(404);
+  expect((await joinApi(s.request, t.cls.code, "맞는코드")).status(), "같은 오답 30번 뒤").toBe(200);
+  const g = await mkStudentCtx(browser);
+  const st: number[] = [];
+  for (let i = 0; i < 10; i++) st.push((await joinApi(g.request, `ZZZZ${2 + i > 9 ? "A" : 2 + i}${"BCDEFGHJKM"[i]}`, "찍기")).status());
+  log("A4b", st);
+  expect(st.filter((x) => x === 429).length, "다른 코드 찍기는 여전히 막힌다").toBe(2);
 });
 
 test("A5·A6·A7 그려서 보내기 → 바로 전시 · 여러 번 저장 = 최신만 · 새 그림 = 따로 · 친구가 원본으로 본다", async ({ browser }) => {
@@ -838,6 +842,7 @@ test("B7 샌드: 손가락 얇은 선 굵기별 끊김", async ({ page }) => {
     }, { y, size }));
   }
   log("B7", out);
+  for (const o of out as { size: number; litPct: number }[]) expect(o.litPct, `굵기 ${o.size} 이어짐`).toBeGreaterThanOrEqual(97);
   await page.screenshot({ path: `${SHOT}/b7-finger-sizes.png` });
 });
 
@@ -1053,7 +1058,6 @@ test("C9 반 학생 헤더: 어느 폭에서도 아이콘이 안 찌그러진다
     await c.close();
   }
   log("C9", out);
-  // 768 그리기는 헤더가 옆으로 밀려 저장 단추가 화면 밖(957)이다 — 2026-12-25 이전부터 있던 별개 결함이라 값만 남긴다
   expect(worst, "가장 좁은 아이콘(정상 20)").toBeGreaterThanOrEqual(18);
-  for (const o of out as { w: number; saveRight: number; gallery: number }[]) { if (o.w >= 1024) expect(o.saveRight).toBeLessThanOrEqual(o.w); expect(o.gallery).toBeGreaterThan(0); }
+  for (const o of out as { w: number; saveRight: number; gallery: number }[]) { expect(o.saveRight, `${o.w} 저장 단추`).toBeLessThanOrEqual(o.w); expect(o.gallery).toBeGreaterThan(0); }
 });
