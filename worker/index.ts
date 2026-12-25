@@ -1145,8 +1145,13 @@ app.post("/api/join", async (c) => {
     .bind(code)
     .first<{ id: string; name: string; is_active: number; teacher_id: string }>();
   if (!cls || !cls.is_active) {
-    await c.env.DB.prepare("INSERT INTO join_attempts (ip_hash, code_tried, success) VALUES (?, ?, 0)")
-      .bind(ipHash, code)
+    // 같은 오답은 5분에 한 줄만 — 칠판 코드를 여럿이 똑같이 잘못 읽거나 잠긴 반에 다 같이 들어오면 8명 만에 학교 전체(같은 IP)가
+    //   맞는 코드로도 못 들어왔다(2026-12-25 실측). 코드를 찍어 맞히려면 서로 다른 코드가 필요하니 방어는 그대로다.
+    await c.env.DB.prepare(
+      `INSERT INTO join_attempts (ip_hash, code_tried, success)
+       SELECT ?1, ?2, 0 WHERE NOT EXISTS (SELECT 1 FROM join_attempts WHERE ip_hash = ?1 AND code_tried = ?2 AND success = 0 AND created_at >= ?3)`,
+    )
+      .bind(ipHash, code, since)
       .run();
     return c.json({ error: cls ? "inactive" : "invalid_code" }, 404);
   }
