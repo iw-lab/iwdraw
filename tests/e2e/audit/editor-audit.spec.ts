@@ -97,7 +97,7 @@ async function toLineart(page: Page, dataUrl: string) {
 
 /* ───────── 배치 ───────── */
 
-for (const [name, w, h] of [["웨일북 1366×768", 1366, 768], ["데스크톱 1440×900", 1440, 900]] as const) {
+for (const [name, w, h] of [["웨일북 1366×768", 1366, 768], ["웨일북 브라우저 막대 포함 1366×641", 1366, 641], ["데스크톱 1440×900", 1440, 900]] as const) {
   test(`배치: ${name} 왼쪽 도구를 스크롤 없이 다 본다 (07-10)`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await open(page);
@@ -111,8 +111,9 @@ for (const [name, w, h] of [["웨일북 1366×768", 1366, 768], ["데스크톱 1
     const m = await page.evaluate(() => {
       const e = document.querySelector(".editor-panels")!;
       const hidden = [...e.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().width && b.getBoundingClientRect().bottom > e.getBoundingClientRect().bottom + 1);
-      return { see: e.clientHeight, need: e.scrollHeight, cols: new Set([...e.children].map((c) => Math.round(c.getBoundingClientRect().left))).size, hidden: hidden.map((b) => (b.getAttribute("aria-label") || b.textContent || "").trim()) };
+      return { see: e.clientHeight, need: e.scrollHeight, cols: Math.max(...[...e.children].flatMap((c) => (getComputedStyle(c).display === "contents" ? [...c.children] : [c])).filter((c) => !c.matches(".panel-clear, .panel-layers")).map((c) => Math.round(e.clientWidth / c.getBoundingClientRect().width))), hidden: hidden.map((b) => (b.getAttribute("aria-label") || b.textContent || "").trim()) };
     });
+    await page.screenshot({ path: `${SHOT}/layout-${w}x${h}.png` });
     console.log("RIGHT", name, JSON.stringify(m));
     expect(m.cols, "한 줄(1열)").toBe(1);
     expect(m.hidden, `안 보이는 단추(필요 ${m.need}px · 보이는 ${m.see}px)`).toEqual([]);

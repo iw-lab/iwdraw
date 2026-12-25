@@ -520,6 +520,221 @@ button,
   }
 }
 
+/*
+ * 3열 화면의 오른쪽 도구 — 스크롤 없이 한눈에(2026-07-10 사용자 «오른쪽도 최대한 스크롤 없이» · 2026-12-25 실측에서
+ * 1142px 이 필요해 웨일북(보이는 곳 682·브라우저 막대까지 555)에서 도형·대칭·전체 지우기·레이어가 전부 화면 밖).
+ * 기능·글자는 그대로 두고 여백과 줄 배치만 접는다: 슬라이더는 이름과 한 줄, 마법 도구 셋은 한 줄, 지우기·레이어는 반씩.
+ */
+@media (min-width: 768px) and (min-aspect-ratio: 4001/5000) and (min-height: 560px) {
+  .editor-panels {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
+    gap: 6px;
+  }
+  .editor-panels > *,
+  .editor-panels > .rail\:contents > * {
+    grid-column: 1 / -1;
+    padding: 7px 8px;
+  }
+  .editor-panels .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .editor-panels .collapsible-content {
+    margin-top: 4px;
+  }
+  .editor-panels .collapsible-content > * {
+    margin-top: 0;
+  }
+
+  /* 도안 선 — 이름·값과 슬라이더를 한 줄에 */
+  .line-strength {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr);
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .line-strength > div {
+    margin: 0;
+    font-size: 12px;
+  }
+  .line-strength > div > input + span,
+  .line-strength > div > span:has(+ input) {
+    display: none;
+  }
+
+  .color-palette > div:first-child {
+    margin-bottom: 4px;
+  }
+  .color-palette > .grid {
+    gap: 4px;
+  }
+  .color-palette > .grid > button {
+    width: clamp(26px, 4.2vh, 36px);
+    justify-self: center;
+  }
+  .color-palette > .recent-colors {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 5px;
+    white-space: nowrap;
+  }
+  .color-palette > .recent-colors > div {
+    gap: 3px;
+    margin: 0;
+  }
+
+  .brush-controls > div:first-child > div:first-child {
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+  }
+  .brush-controls > label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    white-space: nowrap;
+  }
+  .brush-controls > label > input {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  .brush-controls > div:last-child {
+    margin-top: 5px;
+    font-size: 12px;
+  }
+
+  .panel-magic > .collapsible-content:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .panel-magic > .collapsible-content > button {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 3px 2px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .panel-magic > .collapsible-content > button > :last-child {
+    /* 고르기·쓰기 — 단추 이름만으로 뜻이 통한다. 화면낭독기 이름은 그대로 두려고 눈에만 숨긴다 */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .panel-magic > .collapsible-content > button[aria-pressed] > :last-child {
+    /* 뚝딱그림의 켬·끔은 남긴다 */
+    top: 2px;
+    right: 2px;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+
+  .panel-shape > .collapsible-content > div,
+  .panel-sym > .collapsible-content > div:first-child {
+    gap: 1px;
+  }
+  .panel-shape > .collapsible-content > div {
+    grid-template-columns: repeat(6, minmax(0, 1fr)); /* 도형 여섯을 한 줄에 — 좁은 칸(264px)에선 단추 40×44 */
+  }
+  .editor-panels .panel-shape .touch-target {
+    min-width: 40px;
+  }
+  .panel-sym {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .panel-sym > .collapsible-label {
+    width: 58px;
+    flex-shrink: 0;
+    line-height: 1.25;
+    letter-spacing: 0;
+    word-break: keep-all;
+  }
+  .panel-sym > .collapsible-content {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .editor-panels > .rail\:contents > .panel-clear:not(:has(button + button)) {
+    grid-column: 1;
+    padding-block: 2px;
+  }
+  .editor-panels > .panel-layers:not(:has(> .collapsible-toggle[aria-expanded="true"])) {
+    padding-block: 2px;
+  }
+  .editor-panels:not(:has(.panel-clear button + button))
+    > .panel-layers:not(:has(> .collapsible-toggle[aria-expanded="true"])) {
+    grid-column: 2;
+  }
+}
+/* 낮은 화면(웨일북) — 뜻이 단추에 다 적힌 카드의 제목을 접고, 폭을 조금 넓힌다(그림판은 높이에 묶여 안 줄어든다) */
+@media (min-width: 1200px) and (min-aspect-ratio: 4001/5000) and (min-height: 560px) and (max-height: 859px) {
+  .editor-panels.rail\:w-\[264px\] {
+    width: 288px;
+  }
+  .panel-magic > .collapsible-label,
+  .panel-shape > .collapsible-label {
+    display: none;
+  }
+  .panel-magic > .collapsible-content,
+  .panel-shape > .collapsible-content {
+    margin-top: 0 !important;
+  }
+}
+@media (min-width: 768px) and (min-aspect-ratio: 4001/5000) and (min-height: 560px) and (max-height: 700px) {
+  .editor-panels {
+    gap: 4px;
+  }
+  .editor-panels > *,
+  .editor-panels > .rail\:contents > * {
+    padding-block: 5px;
+  }
+  /* 색 24칸을 여덟씩 세 줄로 — 한 줄(31px)을 아껴 «최근 쓴 색»이 생겨도 아래가 안 밀려난다 */
+  .color-palette > .grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .color-palette > .grid > button {
+    width: 100%;
+    max-width: 30px;
+  }
+  .color-palette > .recent-colors {
+    margin-top: 3px;
+  }
+  .color-palette > .recent-colors button {
+    width: 20px;
+    height: 20px;
+  }
+  .brush-controls > label {
+    margin-top: 4px;
+  }
+  /* 색칠하기는 «도안 선» 카드가 하나 더 있다 */
+  .editor-panels:has(.line-strength) {
+    gap: 3px;
+  }
+  .editor-panels:has(.line-strength) > *,
+  .editor-panels:has(.line-strength) > .rail\:contents > * {
+    padding-block: 4px;
+  }
+  .editor-panels:has(.line-strength) .brush-controls > label {
+    margin-top: 1px;
+  }
+}
+
 /* 선행쌤 — 첫 화면 위쪽, 흐르는 반짝이 배너. school-hub kit gb-ui.css .gb-site 사본. */
 .gb-site { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px;
   box-sizing: border-box; flex-shrink: 0; border-radius: 16px; text-decoration: none; color: #fff; font: 500 13px var(--font-sans, system-ui, sans-serif);
