@@ -430,9 +430,11 @@ describe("오래 그려도 멈추지 않는다", () => {
     // 조각 예산을 작게(0.5ms) — 여러 조각으로 나뉘고 한 조각이 예산을 크게 넘지 않는다
     let slices = 0, sliceWorst = 0;
     while (e.foldPending) {
-      const t0 = performance.now();
+      // 벽시계가 아니라 이 프로세스가 쓴 CPU 시간 — 맥이 바쁘면 남의 일에 밀린 시간까지 세어 거짓 빨강(실측 40ms 기준에 176ms)
+      const t0 = process.cpuUsage();
       e.foldStep(0.5);
-      sliceWorst = Math.max(sliceWorst, performance.now() - t0);
+      const c = process.cpuUsage(t0);
+      sliceWorst = Math.max(sliceWorst, (c.user + c.system) / 1000);
       slices++;
     }
     expect(slices).toBeGreaterThan(1);
