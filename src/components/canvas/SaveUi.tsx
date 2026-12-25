@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 
 /* 저장 화면 공용 부품 — 그리기(Editor)와 샌드아트(SandEditor)가 같이 쓴다. */
 
@@ -62,6 +63,27 @@ export function TitleAsk({
         </div>
       </div>
     </div>
+  );
+}
+
+/* 게스트에게 «학급 코드로 들어오면 우리 반 갤러리에 전시할 수 있다» — 그리기·샌드아트가 같은 문구를 쓴다 */
+export function ClassJoinToast({ href, onJoin }: { href: string; onJoin: () => void }) {
+  return (
+    <Toast tone="ink">
+      <span className="flex items-center gap-3">
+        <span>
+          🏫 학급 코드로 입장하면 그림을 <b>우리 반 갤러리</b>에 전시할 수 있어요
+        </span>
+        <Link
+          href={href}
+          onClick={onJoin}
+          className="pressable shrink-0 rounded-full bg-white px-3 py-1 text-sm font-bold text-ink"
+          data-testid="class-join-toast-link"
+        >
+          입장하기
+        </Link>
+      </span>
+    </Toast>
   );
 }
 

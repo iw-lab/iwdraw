@@ -18,7 +18,9 @@ import { startPerfBeacon } from "@/lib/perf-beacon";
 import { loadPref, loadSand, savePref, saveSand, type SandPref } from "@/sand/sandSave";
 import { ModeTabs } from "@/components/canvas/ModeTabs";
 import { Icon, type IconName } from "@/components/canvas/icons";
-import { TitleAsk, Toast } from "@/components/canvas/SaveUi";
+import { ClassJoinToast, TitleAsk, Toast } from "@/components/canvas/SaveUi";
+import { hasBackend } from "@/lib/backend";
+import { takeEntryHint, takeSaveHint } from "@/lib/class-hint";
 import { ArtonLogo } from "@/components/arton-logo";
 import { genDraftId } from "@/lib/draft-id";
 import { DraftLineage } from "@/lib/draft-lineage";
@@ -41,6 +43,8 @@ export interface SandEditorProps {
   who?: string;
   backHref?: string;
   galleryHref?: string;
+  /** 학급에 안 들어온 것이 확인됐다 — «학급 코드로 입장» 안내를 보인다 */
+  guest?: boolean;
 }
 
 function toBlob(c: HTMLCanvasElement, type: string, q?: number): Promise<Blob> {
@@ -57,7 +61,7 @@ function lightGlow(id: string, bright = 1) {
   };
 }
 
-export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEditorProps) {
+export function SandEditor({ onSave, who, backHref = "/", galleryHref, guest = false }: SandEditorProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -82,6 +86,22 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
   const [toast, setToast] = useState<{ text: string; tone?: "ink" | "leaf" } | null>(null);
   const [busy, setBusy] = useState(false);
   const submits = !!onSave;
+  /* 학급 안내(2026-09-02 사용자 «학급코드로 들어가지 않았을 때 알림») — 그리기 화면과 같은 규칙: 들어왔을 때 세션 1회,
+   * 내 기기에 저장한 뒤 1회, 헤더 칩은 늘. 백엔드 없는 빌드엔 학급이 없다. */
+  const classHintable = guest && hasBackend();
+  const [classHint, setClassHint] = useState(false);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showClassHint = (delay = 0) => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+    hintTimer.current = setTimeout(() => {
+      setClassHint(true);
+      hintTimer.current = setTimeout(() => setClassHint(false), 6000);
+    }, delay);
+  };
+  useEffect(() => {
+    if (classHintable && takeEntryHint()) showClassHint();
+  }, [classHintable]);
+  useEffect(() => () => void (hintTimer.current && clearTimeout(hintTimer.current)), []);
 
   const flash = (text: string, tone: "ink" | "leaf" = "ink", ms = 2600) => {
     setToast({ text, tone });
@@ -306,7 +326,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
     ro.observe(el);
     void document.fonts?.ready.then(measure);
     return () => ro.disconnect();
-  }, [submits, who]);
+  }, [submits, who, classHintable]);
 
   /* 단축키: Ctrl/⌘+Z 되돌리기 · Shift+Z / Y 다시 · 1·2·3 손 고르기 */
   useEffect(() => {
@@ -394,6 +414,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
         a.click();
         URL.revokeObjectURL(url);
         flash("내 기기에 그림 파일로 저장했어요", "leaf");
+        if (classHintable && takeSaveHint()) showClassHint(2700);
       }
     } catch {
       flash("저장하지 못했어요 — 잠시 후 다시 눌러 주세요");
@@ -439,6 +460,17 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
         {galleryHref && (
           <Link href={galleryHref} aria-label="우리 반 갤러리" className="editor-context pressable touch-target hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-surface-2 px-3 py-1 text-sm font-semibold text-ink-soft sm:flex">
             🖼️ <span className="hdr-extra">우리 반 갤러리</span>
+          </Link>
+        )}
+        {classHintable && (
+          <Link
+            href="/join?next=%2Fsand"
+            aria-label="학급 입장"
+            className="editor-context pressable touch-target hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-sun-soft px-3 py-1 text-sm font-semibold text-ink sm:flex"
+            title="학급 코드로 들어오면 그림을 우리 반 갤러리에 전시할 수 있어요"
+            data-testid="class-join-chip"
+          >
+            🏫 <span className="hdr-extra">학급 입장</span>
           </Link>
         )}
         {/* 폰에선 모드 탭이 둘째 줄을 다 쓴다(다섯 개 + 단추들이 한 줄에 안 들어간다) */}
@@ -666,6 +698,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
       </div>
 
       {toast && <Toast tone={toast.tone}>{toast.text}</Toast>}
+      {classHint && !toast && classHintable && <ClassJoinToast href="/join?next=%2Fsand" onJoin={() => setClassHint(false)} />}
       {askTitle && (
         <TitleAsk
           initial={title}

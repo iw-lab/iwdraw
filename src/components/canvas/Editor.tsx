@@ -21,7 +21,7 @@ import { ArtonLogo } from "@/components/arton-logo";
 import { Icon } from "./icons";
 import { hasBackend } from "@/lib/backend";
 import { takeEntryHint, takeSaveHint } from "@/lib/class-hint";
-import { TitleAsk, Toast } from "./SaveUi";
+import { ClassJoinToast, TitleAsk, Toast } from "./SaveUi";
 import { genDraftId } from "@/lib/draft-id";
 import { DraftLineage } from "@/lib/draft-lineage";
 import { startPerfBeacon } from "@/lib/perf-beacon";
@@ -1085,21 +1085,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
         <Toast>🖼️ 다 그리면 &ldquo;갤러리로 보내기&rdquo; — 파일로 갖고 싶으면 &ldquo;내 기기에 저장&rdquo;</Toast>
       )}
       {classHint && !saving && !downloading && (
-        <Toast tone="ink">
-          <span className="flex items-center gap-3">
-            <span>
-              🏫 학급 코드로 입장하면 그림을 <b>우리 반 갤러리</b>에 전시할 수 있어요
-            </span>
-            <Link
-              href={joinHref}
-              onClick={() => setClassHint(false)}
-              className="pressable shrink-0 rounded-full bg-white px-3 py-1 text-sm font-bold text-ink"
-              data-testid="class-join-toast-link"
-            >
-              입장하기
-            </Link>
-          </span>
-        </Toast>
+        <ClassJoinToast href={joinHref} onJoin={() => setClassHint(false)} />
       )}
       {saveError && <Toast>😢 저장하지 못했어요 — 잠시 후 다시 눌러 주세요</Toast>}
       {saving && <Toast>우리 반 갤러리로 보내는 중…</Toast>}
