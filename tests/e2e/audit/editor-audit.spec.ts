@@ -7,7 +7,7 @@ import { test, expect, type Page } from "@playwright/test";
  *   npx playwright test --config=playwright.live.config.ts --project=desktop-chrome tests/e2e/audit --workers=2
  */
 test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] }, viewport: { width: 1366, height: 768 }, hasTouch: true });
-test.setTimeout(150_000);
+test.setTimeout(400_000); // 맥이 바쁘면 150초로는 끝까지 못 간다
 
 const SHOT = process.env.AUDIT_SHOTS ?? "/tmp/arton/audit-editor";
 const TPL = "/templates/animals/animals_high_01.webp";
@@ -625,7 +625,7 @@ test("자동저장: 쉬지 않고 그리다 탭이 죽어도(화면 꺼짐) 그�
   }
   const drawn = (await region(page, [0, 0, 1, 1])).ink;
   const cdp = await context.newCDPSession(page);
-  const dead = page.waitForEvent("crash", { timeout: 30_000 });
+  const dead = page.waitForEvent("crash", { timeout: 120_000 });
   void cdp.send("Page.crash").catch(() => {}); // 답이 안 오는 명령이라 기다리지 않는다 · 마지막 저장 기회(pagehide) 없이 죽인다
   await dead; // 다 죽기 전에 새 탭을 열면 같은 프로세스에 얹혀 새 탭까지 멎는다
   const p2 = await context.newPage();
