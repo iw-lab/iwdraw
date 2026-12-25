@@ -1,7 +1,7 @@
 import type { BackendCaps, Dab, RGB } from "../types";
 import { frameBounds, getTipEpoch, getTipPixels, makeTipHighlightCanvas, type RendererBackend, type StrokeContext } from "./backend";
 import { isRibbonTip } from "./ribbon";
-import { growRect, IMPASTO_REACH, paperGrainTile, WORK, type PaperKind, type PxRect } from "./paper";
+import { growRect, IMPASTO_REACH, paperGrainTile, toothTile, WORK, type PaperKind, type PxRect } from "./paper";
 import { composeStroke, intersect, type StrokeSource } from "./strokeCompose";
 import type { TipKind } from "../brushes/BrushBase";
 
@@ -227,6 +227,26 @@ uniform ivec2 u_off;
 out vec4 frag;
 void main() { frag = texelFetch(u_tex, ivec2(gl_FragCoord.xy) + u_off, 0); }`;
 
+/* 종이 이빨(연필·색연필) — 다 쌓인 진하기 a 를 문턱으로 골을 비운다. 옅게 그으면 봉우리에만 묻어 결이 성글고,
+ * 꾹 누르면 깊은 골만 조금 남는다. 골도 완전히 비우지 않는다(u_tooth < 1) — 선이 끊겨 페인트통이 새지 않게. */
+const TOOTH_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform sampler2D u_height;
+uniform ivec2 u_doc;   // 창의 왼쪽 위 = 판의 어디(결은 판에 고정)
+uniform float u_tooth;
+uniform float u_op;    // wash 획의 불투명도(진하기) — 옅게 칠할수록 결이 성글다
+out vec4 frag;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(u_tex, p, 0);
+  if (c.a == 0.0) { frag = vec4(0.0); return; }
+  ivec2 d = u_doc + ivec2(p.x, ${WORK - 1} - p.y);
+  float v = texelFetch(u_height, d & 255, 0).a; // 0 봉우리 ~ 1 깊은 골
+  float a = pow(c.a * u_op, 0.6);
+  frag = c * (1.0 - u_tooth * smoothstep(a - 0.35, a + 0.35, v)); // 좁은 문턱은 결이 «뚫린 구멍»으로 보였다
+}`;
+
 /** 물감 높이 출처 — 주소에 ?relief=ff 면 Firefly 높이 타일(비교 실험), 아니면 절차(기본, 2026-10-08 사용자 수용 상태) */
 function paintHeightMode(): "ff" | "proc" {
   try {
@@ -273,6 +293,8 @@ export class WebGL2Backend implements RendererBackend {
 
   private dabProg: WebGLProgram;
   private copyProg: WebGLProgram;
+  /** 종이 이빨 — 쓰는 붓을 처음 잡을 때 만든다 */
+  private tooth: { prog: WebGLProgram; win: Fbo; height: WebGLTexture; u: Record<"tex" | "height" | "doc" | "tooth" | "op", WebGLUniformLocation | null> } | null = null;
   private uCopyTex: WebGLUniformLocation | null;
   private uCopyOff: WebGLUniformLocation | null;
 
@@ -369,11 +391,29 @@ export class WebGL2Backend implements RendererBackend {
     return vao;
   }
 
-  private makeFbo(internal: number, format: number, type: number): Fbo {
+  private toothPass(): NonNullable<WebGL2Backend["tooth"]> {
+    if (this.tooth) return this.tooth;
+    const gl = this.gl;
+    const prog = link(gl, FULLSCREEN_VS, TOOTH_FS);
+    const height = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, height);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, toothTile());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const at = (n: string) => gl.getUniformLocation(prog, n);
+    return (this.tooth = {
+      prog,
+      height,
+      win: this.makeFbo(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, WORK, WORK),
+      u: { tex: at("u_tex"), height: at("u_height"), doc: at("u_doc"), tooth: at("u_tooth"), op: at("u_op") },
+    });
+  }
+
+  private makeFbo(internal: number, format: number, type: number, w = this.width, h = this.height): Fbo {
     const gl = this.gl;
     const tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, internal, this.width, this.height, 0, format, type, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -666,12 +706,15 @@ export class WebGL2Backend implements RendererBackend {
   private eachWindow(R: PxRect, each: (win: HTMLCanvasElement, x: number, y: number, w: number, h: number) => void): void {
     this.flushDabs();
     const gl = this.gl;
+    const c = this.ctx!;
+    const tooth = c.tooth > 0 && c.composite !== "destination-out" ? this.toothPass() : null;
+    const stage = tooth ? tooth.win.fb : null; // 이빨은 꼬리까지 얹은 뒤에 — 꼬리만 매끈하면 획 끝이 떠 보인다
     for (let y = R.y; y < R.y + R.h; y += WORK) {
       for (let x = R.x; x < R.x + R.w; x += WORK) {
         const w = Math.min(WORK, R.x + R.w - x);
         const h = Math.min(WORK, R.y + R.h - y);
         const offY = this.height - y - WORK; // GL 원점은 왼쪽 아래 — 창 맨 윗줄 = 판의 y 줄
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, stage);
         gl.viewport(0, 0, WORK, WORK);
         gl.enable(gl.SCISSOR_TEST);
         gl.scissor(0, WORK - h, w, h);
@@ -685,7 +728,28 @@ export class WebGL2Backend implements RendererBackend {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
         gl.disable(gl.SCISSOR_TEST);
-        if (this.previewDabs.length) this.drawDabsInto(null, this.previewDabs, -x, -offY, { x: 0, y: WORK - h, w, h });
+        if (this.previewDabs.length) this.drawDabsInto(stage, this.previewDabs, -x, -offY, { x: 0, y: WORK - h, w, h });
+        if (tooth) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, WORK, WORK);
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(0, WORK - h, w, h);
+          gl.disable(gl.BLEND);
+          gl.useProgram(tooth.prog);
+          gl.bindVertexArray(this.fsVao);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, tooth.height);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, tooth.win.tex);
+          gl.uniform1i(tooth.u.tex, 0);
+          gl.uniform1i(tooth.u.height, 1);
+          gl.uniform2i(tooth.u.doc, x, y);
+          gl.uniform1f(tooth.u.tooth, c.tooth);
+          gl.uniform1f(tooth.u.op, c.strokeOpacity);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.bindVertexArray(null);
+          gl.disable(gl.SCISSOR_TEST);
+        }
         each(this.glCanvas, x, y, w, h);
       }
     }
@@ -746,6 +810,13 @@ export class WebGL2Backend implements RendererBackend {
     this.tipHlTex.forEach((t) => gl.deleteTexture(t));
     this.tipHlTex.clear();
     this.tipTextures.clear();
+    if (this.tooth) {
+      gl.deleteProgram(this.tooth.prog);
+      gl.deleteTexture(this.tooth.height);
+      gl.deleteFramebuffer(this.tooth.win.fb);
+      gl.deleteTexture(this.tooth.win.tex);
+      this.tooth = null;
+    }
     gl.deleteFramebuffer(this.strokeFbo.fb);
     gl.deleteTexture(this.strokeFbo.tex);
     const lose = gl.getExtension("WEBGL_lose_context");

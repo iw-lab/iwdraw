@@ -55,6 +55,7 @@ import type { StrokeContext } from "./core/backend";
 import { blendToComposite } from "./core/backend";
 import { BASE_RADIUS, MIN_COVERAGE, PAINT_RADIUS, hintMatches, meanColor, strokeHint, visiblePaint } from "./core/eyedropper";
 import type { TipKind } from "./brushes/BrushBase";
+import { toothForWidth } from "./brushes/BrushBase";
 import { loadTipOverrides } from "./core/tipLoader";
 
 /*
@@ -485,6 +486,7 @@ export class ArtEngine {
         ? clamp(brush.cfg.washOpacity * (brush.cfg.opacityAsDilution ? 1 : this.settings.opacity), 0, 1)
         : 1,
       wetEdge: brush.cfg.wetEdge * thin,
+      tooth: brush.cfg.tooth * toothForWidth(pxSize),
       impasto: brush.cfg.impasto,
       impastoShadow: brush.cfg.impastoShadow,
       washOver: brush.cfg.washOver,
@@ -1166,6 +1168,7 @@ export class ArtEngine {
         ? clamp(brush.cfg.washOpacity * (brush.cfg.opacityAsDilution ? 1 : meta.opacity), 0, 1)
         : 1,
       wetEdge: brush.cfg.wetEdge,
+      tooth: brush.cfg.tooth * toothForWidth(remotePx),
       impasto: brush.cfg.impasto,
       impastoShadow: brush.cfg.impastoShadow,
       washOver: brush.cfg.washOver,

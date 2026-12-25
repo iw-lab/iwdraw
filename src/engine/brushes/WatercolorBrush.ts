@@ -24,10 +24,12 @@ export class WatercolorBrush extends BrushBase {
         // 간격 사슬 실패 이력 양쪽: 0.24~0.4 성긴 간격 + 큰 크기편차 = "점점점 에어브러시
         // 사슬"(2026-07-10 사용자 실측), wash(MAX) 시절 0.15 = 균일 리본. 정답은
         // 촘촘한 간격(연속 획) + 질감은 dab이 아니라 획 방향 붓결(streaks)로.
-        spacing: 0.13,
+        // 0.13 은 확대하면 dab 원호가 겹겹이 보이는 «구슬 사슬»이었다(2026-12-25) → 반으로 촘촘히, 농도는 flow 로 맞춘다
+        spacing: 0.065,
         // 반투명 dab 누적: 중심선 ~6겹 → 유효 α ~0.7, 외곽은 옅게 = 자연스러운 농담
         // (edgeNoise 전면 침식 제거 후 유효 α가 올라 0.22→0.18 보정 — 원본 한 획 12~18%)
-        flow: 0.18,
+        // 간격이 반이라 두 번 겹쳐 0.18 이 되는 값: 1 − √(1 − 0.18)
+        flow: 0.0945,
         jitter: 0.03,
         sizePressure: 0.3, // 굵기 변동 크면 획 머리가 볼록해진다 — 워시는 폭이 고른 게 자연스럽다
         alphaPressure: 0.12,
@@ -124,10 +126,10 @@ export class WatercolorBrush extends BrushBase {
     // — 촘촘한 간격에선 소폭이면 충분(질감 주력은 붓결 streaks·안료고갈 드리프트).
     dab.alpha = clamp(
       this.cfg.flow * alphaK * this.speedAlphaK * (0.8 + this.rng2() * 0.4),
-      0.05,
+      0.026, // 하한도 간격에 맞춰 반(옛 0.05)
       1,
     );
-    dab.size *= 0.94 + this.rng2() * 0.12;
+    dab.size *= 0.97 + this.rng2() * 0.06;
     return dab;
   }
 
@@ -172,7 +174,7 @@ export class WatercolorBrush extends BrushBase {
         x: dab.x + px * off * side,
         y: dab.y + py * off * side,
         size: dab.size * (0.68 + 0.27 * w),
-        alpha: Math.max(0.04, dab.alpha * 0.75),
+        alpha: Math.max(0.04, dab.alpha * 1.45), // 로브는 거리마다 한 번 — 본획 dab 이 옅어진 만큼 되돌린다
         rotation: dab.rotation,
         color: {
           r: Math.round(c.r + (255 - c.r) * 0.12),

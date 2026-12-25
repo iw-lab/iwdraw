@@ -27,6 +27,11 @@ export interface StrokeContext {
   strokeOpacity: number;
   /** 획 실루엣 가장자리 안료 몰림 강도 0~1(수채) — endStroke에서 applyWetEdge */
   wetEdge: number;
+  /**
+   * 종이 이빨 0~1(연필·색연필) — 획이 다 쌓인 뒤의 진하기를 문턱으로, 골에는 심이 덜 묻는다.
+   * dab 마다 침식하면(paperGrain) 겹치는 dab 이 골을 도로 메워 매끈한 회색 줄이 된다(2026-12-25 확대 실측).
+   */
+  tooth: number;
   /** 임파스토 릴리프 강도 0~1(유화) — endStroke에서 applyImpastoRelief */
   impasto: number;
   /** wash 획 안 겹침을 MAX 대신 source-over 로(GL 전용 — 2D 는 원래 over 근사) */

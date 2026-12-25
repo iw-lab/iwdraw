@@ -1,6 +1,6 @@
 import type { BackendCaps, Dab, RGB } from "../types";
 import { frameBounds, getTipCanvas, getTipEpoch, getTipPixels, type RendererBackend, type StrokeContext } from "./backend";
-import { applyPaperGrain, applyPaperGrainLift, growRect, IMPASTO_REACH, type PxRect } from "./paper";
+import { applyTooth, applyPaperGrain, applyPaperGrainLift, growRect, IMPASTO_REACH, type PxRect } from "./paper";
 import { composeStroke, intersect, type StrokeSource } from "./strokeCompose";
 import type { TipKind } from "../brushes/BrushBase";
 import { isRibbonTip } from "./ribbon";
@@ -378,6 +378,8 @@ export class Canvas2DBackend implements RendererBackend {
     // 불투명 매체(grainLift)는 백화, 그 외는 알파 침식
     grain: (dst, S) => {
       const c = this.ctx!;
+      if (c.tooth > 0) applyTooth(dst, c.tooth, S, S);
+      if (c.paperGrain <= 0) return;
       if (c.grainLift) {
         const dk = 1 - Math.max(c.color.r, c.color.g, c.color.b) / 255;
         applyPaperGrainLift(dst, this.width, this.height, c.paperGrain, c.paperKind, dk, S, S);
@@ -397,7 +399,7 @@ export class Canvas2DBackend implements RendererBackend {
     const ink = this.inkRect(frameBounds(this.strokeBounds, this.previewDabs));
     const R = ink && region ? intersect(ink, region) : ink;
     if (!R) return;
-    composeStroke(target, this.ctx, this.ctx.paperGrain > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
+    composeStroke(target, this.ctx, this.ctx.paperGrain > 0 || this.ctx.tooth > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
       final: false,
       origin,
       tail: this.previewDabs.length > 0,
@@ -410,7 +412,7 @@ export class Canvas2DBackend implements RendererBackend {
     // 지우개는 이미 레이어에 직접 반영됨
     const R = this.ctx.composite === "destination-out" ? null : this.inkRect(this.strokeBounds);
     if (R)
-      composeStroke(this.layerCtx, this.ctx, this.ctx.paperGrain > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
+      composeStroke(this.layerCtx, this.ctx, this.ctx.paperGrain > 0 || this.ctx.tooth > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
         final: true,
       });
     this.ctx = null;

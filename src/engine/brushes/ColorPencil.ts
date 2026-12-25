@@ -23,9 +23,10 @@ export class ColorPencil extends BrushBase {
         // ⚠️ 한 획 안은 wash(균일), 획끼리만 겹침 — buildup으로 두면 획 내부의 dab 겹침이
         // 먼저 포화돼(1회칠에 이미 진함) "겹쳐 쌓는" 색연필의 정체성이 사라진다(실측: 1회 vs 3회 Δ6).
         strokeBlend: "wash",
-        washOpacity: 0.78, // 1회칠 = 반투명 한 겹(진하기 슬라이더와 곱해진다)
+        washOpacity: 0.95, // 1회칠 = 반투명 한 겹(진하기 슬라이더와 곱해진다) · 0.78 에서 올림: 골이 비는 만큼(tooth)
         rotationFollowsStroke: true,
         paperGrain: 0.35, // 심이 종이 요철 봉우리에만 묻는 색연필 특유의 흰 틈
+        tooth: 0.5,
         // 얇은 획에서는 그 흰 틈이 획 폭 안에 못 들어간다 → 길이 방향 농담으로 환산
         thinGrain: 0.62,
         speedAlpha: 0.18, // 연필과 같은 계열이되 심이 무르니 낙폭은 작게

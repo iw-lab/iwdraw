@@ -287,6 +287,44 @@ export function paperGrainTile(kind: PaperKind = "linen"): HTMLCanvasElement {
   return tile;
 }
 
+/**
+ * 마른 심(연필·색연필)이 걸리는 종이 이빨 — 알파 = 골 깊이(0 = 봉우리), 값이 0~255 에 고르게 퍼져 있다(순위로 폄).
+ * 고르게 펴 두면 «문턱 = 진하기»가 그대로 «칠해지는 면적»이 된다. 특징 크기 2~4px — 실제 도화지 결을 화면 배율로.
+ */
+let toothCanvas: HTMLCanvasElement | null = null;
+export function toothTile(): HTMLCanvasElement {
+  if (toothCanvas) return toothCanvas;
+  const rand = seededRand(20261225);
+  const a = latticeNoise(TILE, 128, rand);
+  const b = latticeNoise(TILE, 73, rand);
+  const c = latticeNoise(TILE, 31, rand);
+  const v = Float32Array.from(a, (x, i) => x * 0.42 + b[i] * 0.43 + c[i] * 0.15);
+  const order = Uint32Array.from(v, (_, i) => i).sort((x, y) => v[x] - v[y]);
+  toothCanvas = document.createElement("canvas");
+  toothCanvas.width = toothCanvas.height = TILE;
+  const ctx = toothCanvas.getContext("2d")!;
+  const img = ctx.createImageData(TILE, TILE);
+  order.forEach((at, rank) => {
+    img.data[at * 4] = img.data[at * 4 + 1] = img.data[at * 4 + 2] = 255;
+    img.data[at * 4 + 3] = Math.round((rank / (order.length - 1)) * 255);
+  });
+  ctx.putImageData(img, 0, 0);
+  return toothCanvas;
+}
+
+/** 종이 이빨 근사(GPU 없는 폴백) — GL 의 문턱식 대신 골 깊이만큼 고르게 비운다. rect 는 판 좌표, origin = ctx 의 (0,0) */
+export function applyTooth(ctx: CanvasRenderingContext2D, strength: number, rect: PxRect, origin: { x: number; y: number }): void {
+  const pat = ctx.createPattern(toothTile(), "repeat");
+  if (!pat) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, -origin.x, -origin.y);
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.globalAlpha = Math.min(1, strength * 0.7);
+  ctx.fillStyle = pat;
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.restore();
+}
+
 /** 표시용 종이 결 타일(어두운 섬유, 옅게) */
 export function paperTintTile(kind: PaperKind = "linen"): HTMLCanvasElement {
   let tile = tintTiles.get(kind);

@@ -71,6 +71,9 @@ export function softFloorSize(raw: number, floor: number): number {
  */
 export const THIN_TEX_PX = 9;
 
+/** 종이 이빨을 실을 수 있는 정도 0~1 — 결 한 칸이 2~4px 라 그보다 가는 획은 골 하나에 끊긴다 */
+export const toothForWidth = (px: number): number => clamp((px - 2.5) / 5.5, 0, 1);
+
 /**
  * dab 무작위 회전을 쓰는 최소 지름(px). 이보다 작으면 회전을 고정한다.
  * 입자 팁의 패턴이 반복돼 보이지 않게 dab마다 무작위로 회전시키는데(rotationFollowsStroke가
@@ -153,6 +156,8 @@ export interface BrushConfig {
   tipAngleOffset: number;
   /** 종이 결 침식 강도 0~1 — endStroke에서 스트로크에 캔버스 질감이 배게 한다 */
   paperGrain: number;
+  /** 종이 이빨 0~1 — 다 쌓인 획에서 골을 비운다(연필·색연필). StrokeContext.tooth 참조 */
+  tooth: number;
   /** 이동 거리에 따라 hue 회전(무지개) */
   dynamicHue: boolean;
   /**
@@ -255,6 +260,7 @@ const DEFAULTS: Omit<BrushConfig, "id" | "tip"> = {
   washCloud: 0,
   edgeNoise: 0,
   wetEdge: 0,
+  tooth: 0,
   impasto: 0,
   impastoShadow: 1,
   fringe: 0,
