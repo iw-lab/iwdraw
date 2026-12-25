@@ -22,7 +22,9 @@ export interface SavedState {
     isBase?: boolean;
     lineWeight?: number;
     lineDark?: number;
-    png: Blob;
+    png?: Blob;
+    /** 페이지가 닫히는 순간 넣은 화소 그대로(PNG 로 구울 틈이 없다) — 다음 평소 저장 때 PNG 로 바뀐다 */
+    raw?: ImageData;
   }[];
   /** 무비 모드용 스트로크 로그 JSON */
   recorder: string;
@@ -62,6 +64,7 @@ export class AutoSave {
   schedule(snapshot: () => SavedState | Promise<SavedState>): void {
     if (!this.pending) this.pendingSince = Date.now();
     this.pending = snapshot;
+    this.warm();
     if (this.timer) clearTimeout(this.timer);
     // 쉼 없이 그리면 디바운스가 무한 리셋 → 세션 내내 저장 0회(실측: 웨일북 화면 꺼짐 통유실).
     // 대기 시작 후 maxWait을 넘기면 디바운스를 무시하고 즉시 저장.
@@ -85,8 +88,14 @@ export class AutoSave {
     const snap = this.pending;
     this.pending = null;
     try {
+      const seq = this.rawSeq;
       const state = await snap();
       const db = await openDb();
+      if (seq !== this.rawSeq) {
+        db.close(); // 그 사이 더 새것이 날것으로 들어갔다 — 옛 상태로 덮지 않는다
+        this.lastOk = true;
+        return;
+      }
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
         tx.objectStore(STORE).put(state, KEY);
@@ -105,6 +114,43 @@ export class AutoSave {
         this.queued = false;
         await this.flush(); // 저장 중에 쌓인 최신 상태를 이어서 저장
       }
+    }
+  }
+
+  /** 닫힐 때 쓸 연결을 미리 열어 둔다 — 닫히는 순간에는 여는 것을 기다릴 수 없다 */
+  private db: IDBDatabase | null = null;
+  private opening = false;
+  private rawSeq = 0;
+  private warm(): void {
+    if (this.db || this.opening) return;
+    this.opening = true;
+    openDb()
+      .then((db) => {
+        this.db = db;
+        db.onclose = () => (this.db = null);
+        db.onversionchange = () => {
+          db.close();
+          this.db = null;
+        };
+      })
+      .catch(() => {})
+      .finally(() => (this.opening = false));
+  }
+
+  /** 페이지가 닫힌다 — 아직 못 쓴 것이 있으면 기다림 없이 지금 넣는다(pagehide 전용) */
+  flushRaw(snapshot: () => SavedState): void {
+    if ((!this.pending && !this.saving) || !this.db) return;
+    try {
+      const tx = this.db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(snapshot(), KEY);
+      tx.commit?.();
+      this.rawSeq++;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      this.pending = null;
+      this.queued = false;
+    } catch {
+      /* 용량 초과·연결 끊김 — 평소 저장본이 남아 있다 */
     }
   }
 
@@ -177,6 +223,8 @@ export class AutoSave {
   }
 
   destroy(): void {
+    this.db?.close();
+    this.db = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }

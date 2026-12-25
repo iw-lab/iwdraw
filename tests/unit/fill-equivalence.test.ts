@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { floodFill, type FillOptions, type FillResult } from "@/engine/brushes/FillTool";
+import { buildBarrierFromLineart, floodFill, type FillOptions, type FillResult } from "@/engine/brushes/FillTool";
 import type { RGB } from "@/engine/types";
 
 /*
@@ -60,4 +60,47 @@ describe("floodFill — 느린 기준 구현과 같다", () => {
     }
     expect(changed).toBeGreaterThan(200);
   }, 60_000);
+});
+
+describe("도안 선의 옅은 자락", () => {
+  // 가로 21칸: 가운데(x=10)가 선. darkness 로 선의 진하기를 준다
+  const board = (dark: number, hardRows = 40) => {
+    const w = 21, h = 60;
+    const la = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) la.set([0, 0, 0, y < hardRows ? 255 : dark], (y * w + 10) * 4);
+    return { w, h, barrier: buildBarrierFromLineart(la, w, h), px: new Uint8ClampedArray(w * h * 4) };
+  };
+  const red = { r: 255, g: 0, b: 0 };
+  it("선이 옅게 걸친 구멍으로 새지 않는다", () => {
+    const { w, h, barrier, px } = board(70);
+    floodFill(px, w, h, 3, 30, red, { barrier });
+    expect(px[(50 * w + 3) * 4 + 3]).toBe(255);
+    expect(px[(50 * w + 15) * 4 + 3], "옅은 선 건너편").toBe(0);
+    expect(px[(50 * w + 11) * 4 + 3], "자락 바로 건너편").toBe(0);
+    expect(px[(50 * w + 10) * 4 + 3], "자락은 덮어 칠해 흰 테가 없다").toBe(255);
+  });
+  it("옅은 화소가 선이 아니라 면인 그림(명화)은 예전처럼 넘어간다", () => {
+    const { w, h, barrier, px } = board(70, 5);
+    floodFill(px, w, h, 3, 30, red, { barrier });
+    expect(px[(50 * w + 15) * 4 + 3]).toBe(255);
+  });
+  it("선 자락을 눌러도 옆 칸이 칠해진다", () => {
+    const { w, h, barrier, px } = board(70);
+    expect(floodFill(px, w, h, 10, 50, red, { barrier }).changed).toBe(true);
+  });
+  it("넓은 회색 면은 선 자락이 아니다 — 눌러서 칠할 수 있다", () => {
+    const w = 60, h = 60;
+    const la = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) la.set([0, 0, 0, x < 25 ? 255 : x < 38 ? 70 : 0], (y * w + x) * 4);
+    const px = new Uint8ClampedArray(w * h * 4);
+    floodFill(px, w, h, 31, 30, red, { barrier: buildBarrierFromLineart(la, w, h) });
+    expect(px[(30 * w + 31) * 4 + 3]).toBe(255);
+  });
+  it("target 을 주면 찾는 그림은 그대로고 색은 target 에만 들어간다", () => {
+    const { w, h, barrier, px } = board(70);
+    const out = new Uint8ClampedArray(px.length);
+    floodFill(px, w, h, 3, 30, red, { barrier, target: out });
+    expect(px.every((v) => v === 0)).toBe(true);
+    expect(out[(30 * w + 3) * 4]).toBe(255);
+  });
 });

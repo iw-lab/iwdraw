@@ -33,7 +33,7 @@ import { buildBarrierFromLineart, floodFill } from "./brushes/FillTool";
 import { PointerHandler } from "./input/PointerHandler";
 import { Gestures } from "./input/Gestures";
 import { Stabilizer, strengthToStreamline } from "./input/Stabilizer";
-import { mirrorPoint } from "./tools/Symmetry";
+import { mirrorDab, mirrorPoint } from "./tools/Symmetry";
 import { detectShape, QUICKSHAPE_HOLD_MS } from "./tools/QuickShape";
 import {
   shapeInsertPoints,
@@ -233,7 +233,7 @@ export class ArtEngine {
     // 닫으면 최근 획이 유실되던 구멍(2026-07-07). pagehide는 모바일 사파리 포함 최후 보루
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.flushAutoSave);
-      window.addEventListener("pagehide", this.flushAutoSave);
+      window.addEventListener("pagehide", this.flushOnUnload);
     }
 
     this.startLoop();
@@ -243,6 +243,11 @@ export class ArtEngine {
 
   private flushAutoSave = (): void => {
     if (document.visibilityState === "hidden") void this.autosave.flush();
+  };
+  /* 새로고침·닫기: PNG 굽기는 비동기라 페이지가 먼저 사라져 방금 그은 획이 없어졌다(2026-12-25 실측: 3초 안 새로고침 = 유실,
+   * 첫 획이면 이어 그리기도 안 뜸). 이때만 화소를 그대로 넣는다 — 저장할 것이 남았을 때 한 번뿐이라 평소 비용은 없다. */
+  private flushOnUnload = (): void => {
+    this.autosave.flushRaw(() => this.snapshotRaw());
   };
 
   /* ── 이벤트 브리지 ── */
@@ -596,7 +601,7 @@ export class ArtEngine {
     }
     // 손 뗄 때 끝 모양이 정해지는 브러시(납작붓) — 붙잡아 둔 꼬리를 표시만 해 펜에 붙어 오게
     const tail = lastSp ? this.brush.preview() : null;
-    if (tail && lastSp) this.cm.backend.setPreviewDabs(this.expandDabs(tail, lastSp));
+    if (tail && lastSp) this.cm.backend.setPreviewDabs(this.expandDabs(tail));
     else if (lastSp) {
       this.leadRaw = points[points.length - 1];
       this.leadRawAt = performance.now();
@@ -963,19 +968,12 @@ export class ArtEngine {
   }
 
   /** 크기 하한 + 대칭 복제 — 확정 dab·표시 전용 꼬리 공용 */
-  private expandDabs(dabs: ReturnType<BrushBase["begin"]>, center: StrokePoint): ReturnType<BrushBase["begin"]> {
+  private expandDabs(dabs: ReturnType<BrushBase["begin"]>): ReturnType<BrushBase["begin"]> {
     const floor = this.brush?.minDabPx ?? MIN_DAB_PX;
     for (const d of dabs) if (d.size < floor) d.size = floor;
     return this.symmetry === "none"
       ? dabs
-      : dabs.flatMap((d) =>
-          mirrorPoint(
-            { x: d.x, y: d.y, pressure: 1, t: center.t },
-            this.symmetry,
-            this.axis().x,
-            this.axis().y,
-          ).map((m) => ({ ...d, x: m.x, y: m.y })),
-        );
+      : dabs.flatMap((d) => mirrorDab(d, this.symmetry, this.axis().x, this.axis().y));
   }
 
   /* ── 붓끝 이음(크롬 캔버스 실측 2026-12-01) ──
@@ -1008,7 +1006,7 @@ export class ArtEngine {
           const k = (i * step) / dist;
           lead.push({ ...from, x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
         }
-        lead = this.expandDabs(lead, center);
+        lead = this.expandDabs(lead);
       }
     }
     if (!lead.length && !this.leadShown) return;
@@ -1049,7 +1047,7 @@ export class ArtEngine {
       if (gap > 0.01) this.leadGap = gap;
     }
     this.leadLast = { ...tip };
-    const all = this.expandDabs(dabs, center);
+    const all = this.expandDabs(dabs);
     if (this.cow) {
       // ⚠️ 반드시 그리기 전에 — 지운 뒤 복사하면 "지워진 상태"가 undo 대상이 된다
       for (const d of all) {
@@ -1670,6 +1668,25 @@ export class ArtEngine {
   private doFill(p: StrokePoint): void {
     const layer = this.layers.active;
     const img = layer.ctx.getImageData(0, 0, this.width, this.height);
+    // 다른 층에 그린 것도 있으면 «눈에 보이는 그림»에서 칸을 찾고, 색은 이 층에만 넣는다 — 이 층만 보면
+    // 온통 빈 판이라 아래 층의 선을 넘고, 불러온 원본을 통째로 덮어 버렸다(2026-12-25). 도안은 벽(barrier)이 맡는다
+    const shown = this.layers.list.filter((l) => l.visible && !l.isLineart);
+    let seen: Uint8ClampedArray | null = null;
+    if (shown.some((l) => l !== layer)) {
+      const c = document.createElement("canvas");
+      c.width = this.width;
+      c.height = this.height;
+      const x = c.getContext("2d", { willReadFrequently: true })!;
+      x.fillStyle = "#fff";
+      x.fillRect(0, 0, this.width, this.height);
+      for (const l of shown) {
+        x.globalAlpha = l.opacity;
+        x.globalCompositeOperation = blendToComposite(l.blend);
+        x.drawImage(l.canvas, 0, 0);
+      }
+      seen = x.getImageData(0, 0, this.width, this.height).data;
+      c.width = 0;
+    }
     const lineart = this.layers.lineart;
     // 도안이 있으면 모드와 무관하게 선을 벽으로 — 색칠 도안을 열고 스케치/유화 탭으로
     // 전환해도 페인트통이 선을 넘으면 안 된다(mode==="coloring" 조건이던 실측 버그)
@@ -1681,9 +1698,10 @@ export class ArtEngine {
     const barrier = lineart ? this.lineartBarrier : null;
     let tiles: TileRect[] = [];
     let before: Uint8ClampedArray[] = [];
-    const res = floodFill(img.data, this.width, this.height, p.x, p.y, this.settings.color, {
+    const res = floodFill(seen ?? img.data, this.width, this.height, p.x, p.y, this.settings.color, {
       tolerance: 32,
       barrier,
+      target: img.data,
       beforeWrite: (d) => {
         tiles = tilesForRect(d.x, d.y, d.w, d.h, this.width, this.height);
         before = copyTiles(img.data, this.width, tiles);
@@ -2361,6 +2379,13 @@ export class ArtEngine {
    */
   private async snapshotState(): Promise<SavedState> {
     const pngs = await Promise.all(this.layers.list.map((l) => canvasToPng(l.canvas)));
+    return this.savedState((i) => ({ png: pngs[i] }));
+  }
+  private snapshotRaw(): SavedState {
+    const list = this.layers.list;
+    return this.savedState((i) => ({ raw: list[i].ctx.getImageData(0, 0, this.width, this.height) }));
+  }
+  private savedState(pixels: (i: number) => { png: Blob } | { raw: ImageData }): SavedState {
     return {
       savedAt: Date.now(),
       width: this.width,
@@ -2375,7 +2400,7 @@ export class ArtEngine {
         isLineart: l.isLineart,
         isBase: l.isBase,
         ...(l.isLineart ? { lineWeight: l.lineWeight ?? 0, lineDark: l.lineDark ?? 1 } : {}),
-        png: pngs[i],
+        ...pixels(i),
       })),
       recorder: this.recorder.serialize(),
     };
@@ -2400,7 +2425,7 @@ export class ArtEngine {
     try {
       items = await Promise.all(
         state.layers.map(async (saved) => {
-          const img = await blobToImage(saved.png);
+          const img = await blobToImage(await savedPng(saved));
           return { saved, img, blank: isBlankImage(img) };
         }),
       );
@@ -2532,7 +2557,7 @@ export class ArtEngine {
     this.pointer.destroy();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.flushAutoSave);
-      window.removeEventListener("pagehide", this.flushAutoSave);
+      window.removeEventListener("pagehide", this.flushOnUnload);
     }
     void this.autosave.flush(); // 재마운트(가로/세로 전환 등) 시점의 대기분도 보존
     this.autosave.destroy();
@@ -2582,6 +2607,16 @@ function isBlankImage(src: CanvasImageSource & { width: number; height: number }
   return !d.some((v) => v !== 0);
 }
 const isBlankCanvas = (c: HTMLCanvasElement): boolean => isBlankImage(c);
+/** 저장본 한 층의 PNG — 닫히는 순간 넣은 날것(raw)이면 여기서 굽는다 */
+async function savedPng(saved: SavedState["layers"][number]): Promise<Blob> {
+  if (saved.png) return saved.png;
+  if (!saved.raw) throw new Error("저장본에 그림이 없습니다");
+  const c = document.createElement("canvas");
+  c.width = saved.raw.width;
+  c.height = saved.raw.height;
+  c.getContext("2d")!.putImageData(saved.raw, 0, 0);
+  return canvasToPng(c);
+}
 function blobToImage(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
