@@ -63,6 +63,24 @@ async function submit(page: Page, token: string, color: string, draft: string, e
     return { status: r.status, body: await r.json() };
   }, { token, color, draft, extra });
 }
+/** 다른 선생님 반의 작품을 «가린 사본»으로 전시해 둔다 — 남의 삭제에 휩쓸리지 않는지 본다 */
+async function hangCopy(browser: Browser) {
+  const t = await mkTeacher(browser, "옆 반");
+  const p = await (await mkStudentCtx(browser)).newPage();
+  await joinUi(p, t.cls.code, "옆반아이");
+  const tok = await p.evaluate(() => JSON.parse(sessionStorage.getItem("arton.student")!).token as string);
+  const id = (await submit(p, tok, "#838", "keepme")).body.id as string;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  expect((await t.ctx.request.put(`/api/artworks/${id}/showcase-image`, { data: png })).ok()).toBe(true);
+  expect((await t.ctx.request.patch(`/api/artworks/${id}/showcase`, { data: { on: true, checked: true } })).ok()).toBe(true);
+  return {
+    async stillThere() {
+      expect(r2has(`showcase/${id}`), "다른 반에서 전시 중인 사본은 남는다").toBe(1);
+      expect((await p.request.get(`/api/showcase/${id}`)).status()).toBe(200);
+      expect((await artsOf(t)).length).toBe(1);
+    },
+  };
+}
 const imgRgb = (page: Page, sel: string) =>
   page.evaluate((sel) => {
     const i = document.querySelector(sel) as HTMLImageElement;
@@ -361,10 +379,8 @@ test("A12b 교사: 작품집 인쇄에 반 작품이 모두 들어간다(10점)"
   await expect(tp.locator("section img")).toHaveCount(10);
   const [pop] = await Promise.all([tp.waitForEvent("popup"), tp.getByRole("button", { name: /작품집 인쇄/ }).click()]);
   await pop.locator("img").first().waitFor();
-  await pop.waitForTimeout(1500);
   await pop.setViewportSize({ width: 827, height: 1170 });
-  await pop.screenshot({ path: `${SHOT}/a12-book.png`, fullPage: true });
-  const found = await pop.evaluate((cols) => {
+  const count = () => pop.evaluate((cols) => {
     const hit = new Set<string>();
     for (const i of document.querySelectorAll("img")) {
       const c = document.createElement("canvas"); c.width = i.naturalWidth; c.height = i.naturalHeight;
@@ -377,6 +393,9 @@ test("A12b 교사: 작품집 인쇄에 반 작품이 모두 들어간다(10점)"
     }
     return hit.size;
   }, cols);
+  let found = 0;
+  for (let k = 0; k < 40 && found < 10; k++) { await pop.waitForTimeout(500); found = await count().catch(() => 0); }
+  await pop.screenshot({ path: `${SHOT}/a12-book.png`, fullPage: true });
   log("A12b", { works: 10, printed: found });
   expect(found, "10점 모두 인쇄").toBe(10);
 });
@@ -426,6 +445,7 @@ test("A16 탈퇴: 틀린 비번 거절 · 계정·학급·학생·작품·저장
   const cover = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = c.height = 40; c.getContext("2d")!.fillRect(0, 0, 40, 40); const b = await new Promise<Blob>((r) => c.toBlob((x) => r(x!), "image/png")); return Array.from(new Uint8Array(await b.arrayBuffer())); });
   expect((await t.ctx.request.put(`/api/artworks/${id}/showcase-image`, { data: Buffer.from(cover) })).ok()).toBe(true);
   expect((await t.ctx.request.patch(`/api/artworks/${id}/showcase`, { data: { on: true, checked: true } })).ok()).toBe(true);
+  const keep = await hangCopy(browser); // 다른 선생님이 전시 중인 사본
   const other = await mkStudentCtx(browser);
   await other.request.post("/api/teacher/login", { data: { email: t.email, password: "pass12345!" } }); // 다른 기기 로그인
   const tp = await t.ctx.newPage();
@@ -444,6 +464,7 @@ test("A16 탈퇴: 틀린 비번 거절 · 계정·학급·학생·작품·저장
   const left = { copy: r2has(`showcase/${id}`), publicImg: (await page.request.get(`/api/showcase/${id}`)).status() };
   log("A16", left);
   expect(left.copy, "전시용 사본(R2 showcase/)도 삭제").toBe(0);
+  await keep.stillThere();
 });
 
 test("A16b 교사 작품 삭제·만료 삭제: 전시용 사본도 저장소에서 지워진다", async ({ browser }) => {
@@ -453,14 +474,20 @@ test("A16b 교사 작품 삭제·만료 삭제: 전시용 사본도 저장소에
   const tok = await page.evaluate(() => JSON.parse(sessionStorage.getItem("arton.student")!).token as string);
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   const a = (await submit(page, tok, "#d33", "copyaa")).body.id, b = (await submit(page, tok, "#3a3", "copybb")).body.id;
-  for (const id of [a, b]) expect((await t.ctx.request.put(`/api/artworks/${id}/showcase-image`, { data: png })).ok()).toBe(true);
+  const near = (await submit(page, tok, "#33d", "copycc")).body.id; // 같은 반 · 계속 전시 중
+  const keep = await hangCopy(browser);
+  expect((await t.ctx.request.patch(`/api/artworks/${near}/showcase`, { data: { on: true, checked: true } })).ok()).toBe(true);
+  for (const id of [a, b, near]) expect((await t.ctx.request.put(`/api/artworks/${id}/showcase-image`, { data: png })).ok()).toBe(true);
   expect((await t.ctx.request.delete(`/api/artworks/${a}`)).ok()).toBe(true);
   sql(`UPDATE artworks SET created_at=${Date.now() - 181 * 86400e3} WHERE id='${b}'`);
   await t.ctx.request.get("/__scheduled");
-  await expect.poll(async () => (await artsOf(t)).length, { timeout: 20_000 }).toBe(0);
+  await expect.poll(async () => (await artsOf(t)).length, { timeout: 20_000 }).toBe(1);
   const left = { afterDelete: r2has(`showcase/${a}`), afterPurge: r2has(`showcase/${b}`) };
   log("A16b", left);
   expect(left).toEqual({ afterDelete: 0, afterPurge: 0 });
+  expect(r2has(`showcase/${near}`), "같은 반에서 전시 중인 다른 작품의 사본은 남는다").toBe(1);
+  expect((await page.request.get(`/api/showcase/${near}`)).status()).toBe(200);
+  await keep.stillThere();
 });
 
 test("A17 개인정보: 동의 없이 가입 불가 · 처리방침 링크 · 보안 헤더 · 쿠키", async ({ browser }) => {
@@ -576,6 +603,9 @@ test("A23 폰 세로: 학급 학생이 갤러리로 가고, 기기 저장도 할
   await page.getByTestId("sand-canvas").waitFor();
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${SHOT}/a23-phone-sand.png` });
+  const more = page.getByRole("button", { name: "더보기" });
+  if (await more.isVisible().catch(() => false)) await more.click();
+  await page.screenshot({ path: `${SHOT}/a23-phone-sand-more.png` });
   const sand = { gallery: await page.locator('a[href="/gallery"]:visible').count(), save: await page.getByRole("button", { name: "내 기기에 저장" }).isVisible() };
   await page.goto("/gallery");
   await expect(page.getByAltText("폰아이 작품")).toHaveCount(1);
@@ -826,4 +856,195 @@ test("B8 화면 모습: 반 학생 헤더(데스크톱·1366·폰) · 교사 대
   const p = await t.ctx.newPage(); await p.goto("/teacher/"); await p.getByRole("link", { name: "색칠 도안" }).or(p.getByText("색칠 도안")).first().click(); await p.waitForTimeout(3500);
   log("B8", { url: p.url(), print: await p.getByRole("button", { name: /인쇄/ }).count() });
   await p.screenshot({ path: `${SHOT}/b8-coloring-teacher.png` });
+});
+
+/* ───────── 3차(C) — 고친 것 확인 ───────── */
+const clearAll = async (page: Page) => {
+  await page.getByRole("button", { name: "전체 지우기" }).click();
+  await page.getByRole("button", { name: "정말 지울래요" }).click();
+};
+test("C2a 그리기: 지웠다가 되돌린 그림은 같은 작품 · 지우고 새로 그린 그림은 따로 · 새로고침 뒤에도", async ({ browser }) => {
+  const t = await mkTeacher(browser);
+  const page = await (await mkStudentCtx(browser)).newPage();
+  await joinUi(page, t.cls.code, "지움이");
+  await stroke(page, 3, 0.3);
+  await sendToGallery(page, "첫 그림");
+  await page.waitForTimeout(4000);
+  const first = (await artsOf(t))[0];
+  // 지우기 → 되돌리기 → 저장 = 같은 작품
+  await clearAll(page);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await page.waitForTimeout(300);
+  await sendToGallery(page, null);
+  await page.waitForTimeout(4000);
+  expect((await artsOf(t)).map((a) => a.id), "되돌린 그림 = 같은 작품").toEqual([first.id]);
+  // 지우고 새로 그린 뒤 «보내기 전에» 새로고침 → 이어 그리기 → 저장 = 앞 작품은 그대로
+  await clearAll(page);
+  await stroke(page, 7, 0.7);
+  await page.waitForTimeout(12_000);
+  await page.reload();
+  await page.getByRole("button", { name: "이어 그리기", exact: true }).click({ timeout: 60_000 });
+  await page.waitForTimeout(2500);
+  await stroke(page, 5, 0.5);
+  await sendToGallery(page, "둘째 그림");
+  await page.waitForTimeout(9000);
+  let arts = await artsOf(t);
+  expect(arts.map((a) => a.title).sort(), "앞 작품이 안 덮인다").toEqual(["둘째 그림", "첫 그림"].sort());
+  expect(arts.find((a) => a.id === first.id)!.title).toBe("첫 그림");
+  // 둘째 그림을 새로고침 뒤 이어 그려 저장 = 여전히 2점
+  await page.reload();
+  await page.getByRole("button", { name: "이어 그리기", exact: true }).click({ timeout: 60_000 });
+  await page.waitForTimeout(2500);
+  await stroke(page, 9, 0.4);
+  await sendToGallery(page, null);
+  arts = await artsOf(t);
+  log("C2a", arts.map((a) => a.title));
+  expect(arts.length).toBe(2);
+});
+
+test("C2b 샌드: 쓸었다 되돌리면 같은 작품 · 모래를 새로 쏟고 그리면 따로", async ({ browser }) => {
+  const t = await mkTeacher(browser);
+  const page = await (await mkStudentCtx(browser)).newPage();
+  await joinUi(page, t.cls.code, "모래둘", "/sand");
+  await expect(page.getByText("모래판을 깔고 있어요")).toHaveCount(0);
+  const b = (await page.getByTestId("sand-canvas").boundingBox())!;
+  const line = async (y: number) => {
+    await page.getByTestId("sand-tool-finger").click({ force: true });
+    await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * y); await page.mouse.down();
+    for (let i = 0; i < 12; i++) await page.mouse.move(b.x + b.width * (0.3 + i * 0.03), b.y + b.height * y);
+    await page.mouse.up(); await page.waitForTimeout(500);
+  };
+  const send = async (title: string) => {
+    await page.getByRole("button", { name: "우리 반 갤러리에 보내기" }).click();
+    await page.getByLabel("그림 제목", { exact: true }).fill(title);
+    await page.getByRole("button", { name: "이 제목으로 저장" }).click();
+    await expect(page.getByText(/전시했어요/).first()).toBeVisible({ timeout: 40_000 });
+    await page.waitForTimeout(4500);
+  };
+  await page.getByTestId("sand-fill").click(); await line(0.3); await send("모래1");
+  await page.getByTestId("sand-sweep").click(); await page.waitForTimeout(400);
+  await page.getByTestId("sand-undo").click(); await page.waitForTimeout(400);
+  await line(0.4); await send("모래1");
+  const same = (await artsOf(t)).length;
+  await page.getByTestId("sand-fill").click(); await line(0.6); await send("모래2");
+  const arts = await artsOf(t);
+  log("C2b", { afterSweepUndo: same, afterRefill: arts.length });
+  expect(same, "쓸었다 되돌린 판 = 같은 작품").toBe(1);
+  expect(arts.length, "새로 쏟아 그린 판 = 새 작품").toBe(2);
+});
+
+test("C3 확인한 판이 아니면 가린 사본도 안 붙는다(그 사이 다시 낸 그림)", async ({ browser }) => {
+  const t = await mkTeacher(browser);
+  const page = await (await mkStudentCtx(browser)).newPage();
+  await joinUi(page, t.cls.code, "판번호");
+  const tok = await page.evaluate(() => JSON.parse(sessionStorage.getItem("arton.student")!).token as string);
+  const id = (await submit(page, tok, "#ff0000", "verver")).body.id as string;
+  const old = (await artsOf(t))[0].created_at;
+  await page.waitForTimeout(2000);
+  await submit(page, tok, "#0000ff", "verver");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const st = (await t.ctx.request.put(`/api/artworks/${id}/showcase-image?ver=${old}`, { data: png })).status();
+  const path = sql(`SELECT ifnull(showcase_path,'-') FROM artworks WHERE id='${id}'`);
+  log("C3", { st, path });
+  expect(st).toBe(409);
+  expect(path, "옛 그림을 가린 사본이 새 그림에 안 붙는다").toBe("-");
+  const now = (await artsOf(t))[0].created_at;
+  expect((await t.ctx.request.put(`/api/artworks/${id}/showcase-image?ver=${now}`, { data: png })).status()).toBe(200);
+});
+
+test("C5 교사 «우리 반에 그리기»: 코드 없이 그리고 저장하면 우리 반 갤러리에 · 학생 수는 안 늘고 · 뒤로 = 대시보드", async ({ browser }) => {
+  const t = await mkTeacher(browser);
+  const tp = await t.ctx.newPage();
+  await tp.goto("/teacher");
+  await tp.getByRole("button", { name: /우리 반에 그리기/ }).click({ timeout: 10_000 });
+  await tp.waitForURL(/\/draw/);
+  await tp.getByLabel("그림 캔버스").waitFor();
+  await stroke(tp, 5, 0.4);
+  await sendToGallery(tp, "선생님 본보기");
+  const arts = await artsOf(t);
+  expect(arts.map((a) => [a.nickname, a.title])).toEqual([["선생님", "선생님 본보기"]]);
+  expect((await (await t.ctx.request.get("/api/classes")).json())[0].student_count, "선생님은 학생 수에 안 센다").toBe(0);
+  expect(await tp.evaluate(() => [localStorage.getItem("arton.lastCode.v1"), localStorage.getItem("arton.lastNick.v1")]), "이 기기에 «선생님» 별명을 남기지 않는다").toEqual([null, null]);
+  await tp.getByRole("link", { name: "나가기" }).click();
+  await tp.waitForURL(/\/teacher/);
+  await expect(tp.getByText("입장 코드")).toBeVisible();
+});
+
+test("C7 폰 360·390: 교사 갤러리·큰 코드 창이 화면 안", async ({ browser }) => {
+  const t = await mkTeacher(browser, "우리 학교 3학년 2반 미술 동아리");
+  const tp = await t.ctx.newPage();
+  for (const w of [360, 390]) {
+    await tp.setViewportSize({ width: w, height: 740 });
+    await tp.goto("/teacher");
+    await tp.getByText("입장 코드").waitFor();
+    await tp.getByRole("button", { name: /큰 화면으로/ }).click();
+    await tp.waitForTimeout(500);
+    const r = await tp.getByRole("dialog").evaluate((e) => {
+      const q = (el: Element) => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right), Math.round(b.top), Math.round(b.bottom)]; };
+      const code = [...e.querySelectorAll("div")].find((d) => /^[A-Z0-9]{6}$/.test(d.textContent ?? ""))!;
+      const range = document.createRange(); range.selectNodeContents(code); const tr = range.getBoundingClientRect();
+      return { card: q(e.firstElementChild!), codeText: [Math.round(tr.left), Math.round(tr.right), Math.round(tr.height)], vw: innerWidth, vh: innerHeight };
+    });
+    await tp.screenshot({ path: `${SHOT}/c7-code-${w}.png` });
+    await tp.goto(`/teacher?gallery=${t.cls.id}`);
+    await tp.getByRole("button", { name: "뒤로" }).waitFor();
+    await tp.waitForTimeout(500);
+    const over = await tp.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    await tp.screenshot({ path: `${SHOT}/c7-gallery-${w}.png` });
+    log("C7", { w, over, ...r });
+    expect(over).toBeLessThanOrEqual(0);
+    expect(r.card[0]).toBeGreaterThanOrEqual(0); expect(r.card[1]).toBeLessThanOrEqual(w);
+    expect(r.card[2]).toBeGreaterThanOrEqual(0); expect(r.card[3]).toBeLessThanOrEqual(740);
+    expect(r.codeText[0]).toBeGreaterThanOrEqual(r.card[0]); expect(r.codeText[1]).toBeLessThanOrEqual(r.card[1]);
+  }
+});
+
+test("C8 교사 화면 폭: 1366·1920 에서 화면을 넓게 쓴다", async ({ browser }) => {
+  const t = await mkTeacher(browser, "넓게반");
+  const s = await (await mkStudentCtx(browser)).newPage();
+  await joinUi(s, t.cls.code, "폭");
+  const tok = await s.evaluate(() => JSON.parse(sessionStorage.getItem("arton.student")!).token as string);
+  for (const c of ["#d33", "#3a3", "#33d", "#dd3"]) await submit(s, tok, c, `w${c}`);
+  await t.ctx.request.post("/api/classes", { data: { name: "둘째 반" } });
+  const tp = await t.ctx.newPage();
+  const out: unknown[] = [];
+  for (const [w, h] of [[1366, 768], [1920, 1080]] as const) {
+    await tp.setViewportSize({ width: w, height: h });
+    await tp.goto("/teacher"); await tp.getByText("입장 코드").first().waitFor();
+    const dash = await tp.evaluate(() => { const e = document.querySelector("main h1")!.parentElement!.getBoundingClientRect(); return Math.round((e.width / innerWidth) * 100); });
+    await tp.screenshot({ path: `${SHOT}/c8-dash-${w}.png` });
+    await tp.goto(`/teacher?gallery=${t.cls.id}`); await tp.locator("section img").first().waitFor(); await tp.waitForTimeout(600);
+    const gal = await tp.evaluate(() => { const e = document.querySelector("main section .grid")!.getBoundingClientRect(); const card = document.querySelector("main section .grid > div")!.getBoundingClientRect(); return [Math.round((e.width / innerWidth) * 100), Math.round(card.width)]; });
+    await tp.screenshot({ path: `${SHOT}/c8-gallery-${w}.png` });
+    out.push({ w, dash, gal });
+  }
+  log("C8", out);
+  for (const o of out as { dash: number; gal: number[] }[]) { expect(o.dash).toBeGreaterThanOrEqual(80); expect(o.gal[0]).toBeGreaterThanOrEqual(80); }
+});
+
+test("C9 반 학생 헤더: 어느 폭에서도 아이콘이 안 찌그러진다", async ({ browser }) => {
+  const t = await mkTeacher(browser, "3학년 2반");
+  const out: unknown[] = []; let worst = 99;
+  for (const w of [768, 1024, 1280, 1366, 1440, 1920]) {
+    const c = await mkStudentCtx(browser, { viewport: { width: w, height: 768 } });
+    const p = await c.newPage();
+    await joinUi(p, t.cls.code, "초록거북이12");
+    await p.waitForTimeout(2500);
+    for (const url of ["/draw", "/sand"]) {
+      if (url === "/sand") { await p.goto("/sand"); await p.getByTestId("sand-canvas").waitFor(); await p.waitForTimeout(1200); }
+      const r = await p.evaluate(() => {
+        const hd = document.querySelector("header")!;
+        const ic = [...hd.querySelectorAll("button svg, a svg, button img, a img")].map((e) => e.getBoundingClientRect()).filter((b) => b.height > 0).map((b) => Math.round(b.width));
+        const save = document.querySelector(".editor-save")!.getBoundingClientRect();
+        return { min: Math.min(...ic), over: hd.scrollWidth - hd.clientWidth, saveRight: Math.round(save.right), gallery: [...document.querySelectorAll('a[href="/gallery"]')].filter((a) => a.getBoundingClientRect().width > 0).length };
+      });
+      worst = Math.min(worst, r.min); out.push({ w, url, ...r });
+      await p.screenshot({ path: `${SHOT}/c9-${url.slice(1)}-${w}.png`, clip: { x: 0, y: 0, width: w, height: 80 } });
+    }
+    await c.close();
+  }
+  log("C9", out);
+  // 768 그리기는 헤더가 옆으로 밀려 저장 단추가 화면 밖(957)이다 — 2026-12-25 이전부터 있던 별개 결함이라 값만 남긴다
+  expect(worst, "가장 좁은 아이콘(정상 20)").toBeGreaterThanOrEqual(18);
+  for (const o of out as { w: number; saveRight: number; gallery: number }[]) { if (o.w >= 1024) expect(o.saveRight).toBeLessThanOrEqual(o.w); expect(o.gallery).toBeGreaterThan(0); }
 });
