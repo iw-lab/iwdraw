@@ -8,6 +8,8 @@ export interface ReplayHandle {
   /** 한 스트로크를 즉시 그림(애니메이션은 상위에서 rAF로 분할) */
   replayStroke(stroke: RecordedStroke, progress: number): void;
   clearCanvas(): void;
+  /** 끝 장면 — 다시 그린 근사가 아니라 지금 그림 그 자체를 보여 준다 */
+  finish(): void;
   /** 표시 캔버스(녹화 대상) */
   displayCanvas: HTMLCanvasElement;
 }
@@ -41,6 +43,7 @@ export async function playMovie(
       await delay(Math.max(8, 40 / speed));
     }
   }
+  handle.finish();
   onFrame?.(1);
 }
 

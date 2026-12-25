@@ -78,7 +78,7 @@ export function LayerPanel() {
   };
 
   return (
-    <CollapsibleSection collapsibleOnRail title={
+    <CollapsibleSection collapsibleOnRail className="panel-layers" title={
       <>
         <Icon name="layers" className="h-6 w-6" />
         <span>레이어</span>
@@ -223,7 +223,7 @@ export function LineStrength() {
     }, 120);
   };
   return (
-    <div className="rounded-card border border-line bg-paper p-3" data-testid="line-strength">
+    <div className="line-strength rounded-card border border-line bg-paper p-3" data-testid="line-strength">
       <div className="flex items-center justify-between text-sm font-semibold text-ink">
         <span>도안 선 진하기</span>
         <span className="tabular-nums text-ink-soft">{strength}%</span>

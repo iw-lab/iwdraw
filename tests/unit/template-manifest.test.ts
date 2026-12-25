@@ -44,6 +44,19 @@ describe("도안 목록", () => {
     expect(Object.keys(curation.remove).filter((id) => ids.has(id))).toEqual([]);
   });
 
+  it("숨긴 도안은 목록에 없고, 짝은 목록에 있고, 그림 파일은 남아 있다(그 도안으로 그린 작품·링크가 열리게)", () => {
+    const ids = new Set(themes.flatMap((t) => t.items.map((i) => i.id)));
+    const hide = Object.entries(curation.hide ?? {}) as [string, string][];
+    expect(hide.length).toBeGreaterThanOrEqual(10);
+    expect(hide.filter(([id]) => ids.has(id)).map(([id]) => id)).toEqual([]);
+    expect(hide.filter(([, why]) => !ids.has(why.split("(")[0])).map(([id]) => id)).toEqual([]);
+    const gone = hide.filter(([id]) => {
+      const file = path.join(PUB, "templates", id.replace(/_(low|mid|high)_\d+$/, ""), `${id}.webp`);
+      return !existsSync(file) || statSync(file).size === 0;
+    });
+    expect(gone.map(([id]) => id)).toEqual([]);
+  });
+
   it("그림·썸네일 파일이 있고 0바이트가 아니다", () => {
     const bad: string[] = [];
     for (const t of themes)

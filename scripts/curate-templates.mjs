@@ -3,6 +3,7 @@
  * 도안 큐레이션 — scripts/template-curation.json(2026-10-14 전수 조사 결과)을 manifest.json 에 멱등 적용.
  *
  *  ① remove  : 중복·제목과 다른 그림·우리 전통과 맞지 않는 그림을 목록과 파일(원본·썸네일)에서 뺀다
+ *  ①-2 hide : 다른 주제에 거의 같은 그림이 있어 목록에서만 뺀다 — 파일은 남겨 그 도안으로 그린 작품·링크가 계속 열린다
  *  ② retitle : 영어 코드가 제목으로 나가던 항목(pirates·circus·safari)과 그림과 다른 제목을 고친다
  *  ③ 깨진 그림 : 디코드가 안 되는 항목은 --iwart 원본 png 로 다시 만들고, 원본이 없으면 목록에서 뺀다
  *  ③-2 add  : 메타 AI로 다시 그린 도안을 붙인다(빠진 서양풍 그림 자리)
@@ -29,7 +30,7 @@ if (args.includes("--iwart") && (!IWART || !existsSync(IWART))) throw new Error(
 
 const manifest = JSON.parse(readFileSync(MANIFEST, "utf8"));
 const pub = (url) => join(PUB, url.replace(/^\//, ""));
-const stat = { removed: 0, retitled: 0, repaired: 0, dropped: 0, added: 0, partial: 0 };
+const stat = { removed: 0, hidden: 0, retitled: 0, repaired: 0, dropped: 0, added: 0, partial: 0 };
 
 async function decodes(file) {
   if (!existsSync(file) || statSync(file).size === 0) return false;
@@ -49,6 +50,10 @@ for (const t of Object.values(manifest.themes)) {
     if (CUR.remove[it.id]) {
       for (const f of [it.image, it.thumb]) if (f && existsSync(pub(f))) rmSync(pub(f));
       stat.removed++;
+      continue;
+    }
+    if (CUR.hide?.[it.id]) {
+      stat.hidden++;
       continue;
     }
     if (CUR.retitle[it.id] && it.title !== CUR.retitle[it.id]) {
@@ -134,6 +139,6 @@ for (const t of Object.values(manifest.themes)) {
 }
 writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2));
 console.log(
-  `✅ 큐레이션: 삭제 ${stat.removed} · 제목 ${stat.retitled} · 복구 ${stat.repaired} · 깨져서 뺌 ${stat.dropped} · 새 도안 ${stat.added} · 부분색칠 ${stat.partial}장`,
+  `✅ 큐레이션: 삭제 ${stat.removed} · 숨김 ${stat.hidden} · 제목 ${stat.retitled} · 복구 ${stat.repaired} · 깨져서 뺌 ${stat.dropped} · 새 도안 ${stat.added} · 부분색칠 ${stat.partial}장`,
 );
 execFileSync(process.execPath, [join(__dir, "gen-template-thumbs.mjs")], { cwd: ROOT, stdio: "inherit" });

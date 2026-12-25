@@ -77,7 +77,7 @@ export function ColorPalette() {
       {showPicker && <HsvPicker value={color} onChange={setColor} />}
 
       {recent.length > 0 && (
-        <div className="mt-3">
+        <div className="recent-colors mt-3">
           <span className="text-xs font-semibold tracking-wide text-ink-faint">최근 쓴 색</span>
           <div className="mt-1 flex gap-1.5">
             {recent.map((c, i) => (

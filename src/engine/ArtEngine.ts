@@ -49,7 +49,7 @@ import {
   pendingHalf,
 } from "./tools/pendingStampMath";
 import { drawStampOnCtx, getStamp } from "./tools/StampTool";
-import { drawTextOnCtx, ensureFontReady, textAspect, type TextItem } from "./tools/TextInsert";
+import { drawTextOnCtx, ensureFontReady, textBox, type TextItem } from "./tools/TextInsert";
 import { recognizeSketch } from "./recognizer/SketchMatch";
 import type { StrokeContext } from "./core/backend";
 import { blendToComposite } from "./core/backend";
@@ -129,8 +129,9 @@ export class ArtEngine {
     stampId: string;
     /** kind==="text"일 때 넣을 글과 글꼴 */
     text?: TextItem;
-    /** 상자 가로/세로 비율 — 스탬프는 1, 글씨는 글자 폭에서 계산 */
+    /** 상자 폭·높이 = size × aspect · size × tall — 스탬프는 1, 글씨는 글자 폭·줄 수에서 계산 */
     aspect: number;
+    tall: number;
     cx: number;
     cy: number;
     size: number;
@@ -386,6 +387,11 @@ export class ArtEngine {
   /** 대칭축 좌표(미설정이면 캔버스 중앙) */
   private axis(): { x: number; y: number } {
     return this.symAxis ?? { x: this.width / 2, y: this.height / 2 };
+  }
+
+  /** 무비 기록용 — 대칭으로 그은 획만 축 자리를 남긴다 */
+  private axisForLog(): { axis?: { x: number; y: number } } {
+    return this.symmetry === "none" ? {} : { axis: { ...this.axis() } };
   }
 
   /** 대칭축을 중앙으로 되돌린다(UI: 축 리셋) */
@@ -794,6 +800,7 @@ export class ArtEngine {
         layerId: layer.id,
         points: this.curPoints,
         symmetry: this.symmetry,
+        ...this.axisForLog(),
       });
     }
     this.beforeFull = null;
@@ -1104,6 +1111,7 @@ export class ArtEngine {
         layerId: layer.id,
         points: this.curPoints,
         symmetry: this.symmetry,
+        ...this.axisForLog(),
       });
     } else if (this.quickShapePts) {
       // QuickShape: 프리핸드 대신 스냅 폴리라인을 기록 — 안 하면 히스토리 push만 남아
@@ -1114,6 +1122,7 @@ export class ArtEngine {
         layerId: layer.id,
         points: this.quickShapePts,
         symmetry: this.symmetry,
+        ...this.axisForLog(),
         extra: { shape: true },
       });
     }
@@ -1375,6 +1384,7 @@ export class ArtEngine {
       kind: "stamp",
       stampId,
       aspect: 1,
+      tall: 1,
       cx: clamp(cx, 0, this.width),
       cy: clamp(cy, 0, this.height),
       size: clamp(size, ArtEngine.PENDING_MIN_SIZE, Math.min(this.width, this.height)),
@@ -1399,15 +1409,15 @@ export class ArtEngine {
     const size = Math.round(this.height * 0.14);
     await ensureFontReady(item, size);
     const ctx = workCanvas("text", 1, 1, this.width, this.height);
-    const aspect = textAspect(ctx, item, size);
-    // 캔버스보다 넓으면(긴 문장) 폭에 맞춰 줄인다
-    const maxSize = Math.min(this.height * 0.6, (this.width * 0.92) / Math.max(aspect, 0.01));
-    const fit = clamp(size, ArtEngine.PENDING_MIN_SIZE, Math.max(ArtEngine.PENDING_MIN_SIZE, maxSize));
+    const { w: aspect, h: tall } = textBox(ctx, item, size);
+    // 캔버스보다 넓거나 높으면(긴 문장·여러 줄) 종이 안에 다 들어오게 줄인다
+    const fit = Math.min(size, (this.width * 0.92) / aspect, (this.height * 0.92) / tall);
     this.pending = {
       kind: "text",
       stampId: "text",
       text: item,
       aspect,
+      tall,
       cx: this.width / 2,
       cy: this.height / 2,
       size: fit,
@@ -1448,19 +1458,18 @@ export class ArtEngine {
       pd.cx = m.cx;
       pd.cy = m.cy;
     } else {
-      // 글씨는 가로로 길다 — 세로 크기(size)를 키우되 가로 드래그도 비율로 환산해 반영
-      const maxSize =
-        pd.kind === "text"
-          ? Math.min(this.height, this.width / Math.max(pd.aspect, 0.01))
-          : Math.min(this.width, this.height);
+      // 상자(글씨는 가로로 길다)가 종이를 넘지 않는 데까지
+      const maxSize = Math.min(this.height / pd.tall, this.width / pd.aspect);
       pd.size = resizePending(
         pd.cx,
         pd.cy,
         p.x,
         p.y,
-        ArtEngine.PENDING_MIN_SIZE,
+        // 긴 글은 종이에 맞춘 크기가 이미 하한보다 작을 수 있다 — 하한이 상한을 넘지 않게
+        Math.min(ArtEngine.PENDING_MIN_SIZE, maxSize / 2),
         maxSize,
         pd.aspect,
+        pd.tall,
       );
     }
     this.requestComposite();
@@ -1489,6 +1498,7 @@ export class ArtEngine {
       this.height,
       12,
       pd.aspect,
+      pd.tall,
     );
     if (w <= 0 || h <= 0) {
       this.cancelPendingStamp();
@@ -2507,6 +2517,8 @@ export class ArtEngine {
     const rsh = state.height || imgH || this.height;
     if (rsw > 0 && rsh > 0 && (rsw !== this.width || rsh !== this.height)) {
       const rk = Math.min(this.width / rsw, this.height / rsh);
+      for (const st of this.recorder.getLog())
+        if (st.axis) st.axis = { x: st.axis.x * rk + (this.width - rsw * rk) / 2, y: st.axis.y * rk + (this.height - rsh * rk) / 2 };
       this.recorder.rescale(rk, (this.width - rsw * rk) / 2, (this.height - rsh * rk) / 2);
     }
     this.emitLayers();

@@ -103,7 +103,7 @@
       "theme": "animals",
       "title": "동물",
       "category": "animals",
-      "count": 39,
+      "count": 38,
       "cover": "/templates/animals/animals_low_01.webp",
       "items": [
         {
@@ -140,13 +140,6 @@
           "grade": "low",
           "image": "/templates/animals/animals_low_05.webp",
           "thumb": "/templates/_thumbs/animals/animals_low_05.webp"
-        },
-        {
-          "id": "animals_low_07",
-          "title": "아기 사자",
-          "grade": "low",
-          "image": "/templates/animals/animals_low_07.webp",
-          "thumb": "/templates/_thumbs/animals/animals_low_07.webp"
         },
         {
           "id": "animals_low_08",
@@ -386,7 +379,7 @@
       "theme": "birds",
       "title": "새·조류",
       "category": "animals",
-      "count": 39,
+      "count": 37,
       "cover": "/templates/birds/birds_low_01.webp",
       "items": [
         {
@@ -416,13 +409,6 @@
           "grade": "low",
           "image": "/templates/birds/birds_low_04.webp",
           "thumb": "/templates/_thumbs/birds/birds_low_04.webp"
-        },
-        {
-          "id": "birds_low_05",
-          "title": "병아리",
-          "grade": "low",
-          "image": "/templates/birds/birds_low_05.webp",
-          "thumb": "/templates/_thumbs/birds/birds_low_05.webp"
         },
         {
           "id": "birds_low_06",
@@ -458,13 +444,6 @@
           "grade": "low",
           "image": "/templates/birds/birds_low_10.webp",
           "thumb": "/templates/_thumbs/birds/birds_low_10.webp"
-        },
-        {
-          "id": "birds_low_12",
-          "title": "수탉",
-          "grade": "low",
-          "image": "/templates/birds/birds_low_12.webp",
-          "thumb": "/templates/_thumbs/birds/birds_low_12.webp"
         },
         {
           "id": "birds_low_13",
@@ -952,7 +931,7 @@
       "theme": "sea",
       "title": "바다생물",
       "category": "animals",
-      "count": 38,
+      "count": 37,
       "cover": "/templates/sea/sea_low_01.webp",
       "items": [
         {
@@ -996,13 +975,6 @@
           "grade": "low",
           "image": "/templates/sea/sea_low_06.webp",
           "thumb": "/templates/_thumbs/sea/sea_low_06.webp"
-        },
-        {
-          "id": "sea_low_07",
-          "title": "공 받는 물개",
-          "grade": "low",
-          "image": "/templates/sea/sea_low_07.webp",
-          "thumb": "/templates/_thumbs/sea/sea_low_07.webp"
         },
         {
           "id": "sea_low_08",
@@ -2000,7 +1972,7 @@
       "theme": "seasons",
       "title": "사계절",
       "category": "season_event",
-      "count": 38,
+      "count": 37,
       "cover": "/templates/seasons/seasons_low_02.webp",
       "items": [
         {
@@ -2086,13 +2058,6 @@
           "grade": "low",
           "image": "/templates/seasons/seasons_low_13.webp",
           "thumb": "/templates/_thumbs/seasons/seasons_low_13.webp"
-        },
-        {
-          "id": "seasons_low_14",
-          "title": "여름 아이스크림",
-          "grade": "low",
-          "image": "/templates/seasons/seasons_low_14.webp",
-          "thumb": "/templates/_thumbs/seasons/seasons_low_14.webp"
         },
         {
           "id": "seasons_low_15",
@@ -2552,7 +2517,7 @@
       "theme": "weather_nature",
       "title": "날씨·자연",
       "category": "season_event",
-      "count": 40,
+      "count": 39,
       "cover": "/templates/weather_nature/weather_nature_low_01.webp",
       "items": [
         {
@@ -2582,13 +2547,6 @@
           "grade": "low",
           "image": "/templates/weather_nature/weather_nature_low_04.webp",
           "thumb": "/templates/_thumbs/weather_nature/weather_nature_low_04.webp"
-        },
-        {
-          "id": "weather_nature_low_05",
-          "title": "눈송이",
-          "grade": "low",
-          "image": "/templates/weather_nature/weather_nature_low_05.webp",
-          "thumb": "/templates/_thumbs/weather_nature/weather_nature_low_05.webp"
         },
         {
           "id": "weather_nature_low_06",
@@ -3387,7 +3345,7 @@
       "theme": "food",
       "title": "음식",
       "category": "season_event",
-      "count": 38,
+      "count": 37,
       "cover": "/templates/food/food_low_01.webp",
       "items": [
         {
@@ -3445,13 +3403,6 @@
           "grade": "low",
           "image": "/templates/food/food_low_09.webp",
           "thumb": "/templates/_thumbs/food/food_low_09.webp"
-        },
-        {
-          "id": "food_low_10",
-          "title": "배",
-          "grade": "low",
-          "image": "/templates/food/food_low_10.webp",
-          "thumb": "/templates/_thumbs/food/food_low_10.webp"
         },
         {
           "id": "food_low_11",
@@ -4767,7 +4718,7 @@
       "theme": "space",
       "title": "우주",
       "category": "curriculum",
-      "count": 37,
+      "count": 36,
       "cover": "/templates/space/space_low_01.webp",
       "items": [
         {
@@ -4790,13 +4741,6 @@
           "grade": "low",
           "image": "/templates/space/space_low_03.webp",
           "thumb": "/templates/_thumbs/space/space_low_03.webp"
-        },
-        {
-          "id": "space_low_04",
-          "title": "해님",
-          "grade": "low",
-          "image": "/templates/space/space_low_04.webp",
-          "thumb": "/templates/_thumbs/space/space_low_04.webp"
         },
         {
           "id": "space_low_05",
@@ -5036,7 +4980,7 @@
       "theme": "school",
       "title": "학교생활",
       "category": "curriculum",
-      "count": 38,
+      "count": 37,
       "cover": "/templates/school/school_low_01.webp",
       "items": [
         {
@@ -5073,13 +5017,6 @@
           "grade": "low",
           "image": "/templates/school/school_low_05.webp",
           "thumb": "/templates/_thumbs/school/school_low_05.webp"
-        },
-        {
-          "id": "school_low_06",
-          "title": "학교 종",
-          "grade": "low",
-          "image": "/templates/school/school_low_06.webp",
-          "thumb": "/templates/_thumbs/school/school_low_06.webp"
         },
         {
           "id": "school_low_07",
@@ -6402,7 +6339,7 @@
       "theme": "pirates",
       "title": "해적·보물섬",
       "category": "fantasy",
-      "count": 36,
+      "count": 35,
       "cover": "/templates/pirates/pirates_high_01.webp",
       "items": [
         {
@@ -6467,13 +6404,6 @@
           "grade": "low",
           "image": "/templates/pirates/pirates_low_01.webp",
           "thumb": "/templates/_thumbs/pirates/pirates_low_01.webp"
-        },
-        {
-          "id": "pirates_low_02",
-          "title": "앵무새",
-          "grade": "low",
-          "image": "/templates/pirates/pirates_low_02.webp",
-          "thumb": "/templates/_thumbs/pirates/pirates_low_02.webp"
         },
         {
           "id": "pirates_low_04",
