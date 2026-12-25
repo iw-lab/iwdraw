@@ -625,7 +625,9 @@ test("자동저장: 쉬지 않고 그리다 탭이 죽어도(화면 꺼짐) 그�
   }
   const drawn = (await region(page, [0, 0, 1, 1])).ink;
   const cdp = await context.newCDPSession(page);
+  const dead = page.waitForEvent("crash", { timeout: 30_000 });
   void cdp.send("Page.crash").catch(() => {}); // 답이 안 오는 명령이라 기다리지 않는다 · 마지막 저장 기회(pagehide) 없이 죽인다
+  await dead; // 다 죽기 전에 새 탭을 열면 같은 프로세스에 얹혀 새 탭까지 멎는다
   const p2 = await context.newPage();
   await p2.goto("/draw?mode=sketch");
   await p2.getByRole("button", { name: "이어 그리기" }).click({ timeout: 20_000 });
