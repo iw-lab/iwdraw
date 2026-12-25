@@ -1,6 +1,8 @@
 /*
  * PrintSheet: A4 세로 인쇄 레이아웃(이름표 포함). 교사 작품집 인쇄용.
- * 여러 작품을 격자로 배치한 인쇄용 캔버스(고해상도)를 만든다.
+ * 작품을 격자로 배치한 인쇄용 캔버스(고해상도) «한 쪽»을 만든다.
+ * ⚠️ 한 쪽(cols×rows)을 넘는 작품은 그리지 않는다 — 나누는 것은 부르는 쪽(lib/print-book)이 한다.
+ *   예전엔 부르는 쪽이 반 작품을 통째로 넘겨 7번째부터 말없이 빠졌다(2026-12-25 실측 10점 중 6점).
  */
 export interface PrintItem {
   image: HTMLImageElement | HTMLCanvasElement;
@@ -48,7 +50,8 @@ export function renderPrintSheet(items: PrintItem[], opts: PrintSheetOptions = {
   const pad = Math.round(cellW * 0.04);
 
   const perPage = cols * rows;
-  const page = items.slice(0, perPage);
+  if (items.length > perPage) throw new Error(`한 쪽에 ${perPage}점까지 — ${items.length}점을 받았다`);
+  const page = items;
 
   page.forEach((item, i) => {
     const cx = margin + (i % cols) * cellW;

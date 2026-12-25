@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Button } from "@/components/ui";
-import { renderPrintSheet, type PrintItem } from "@/engine/export/PrintSheet";
 import { printImageA4, downloadImage } from "@/lib/print";
+import { openPrintWindow, printBook } from "@/lib/print-book";
 import { groupByDay } from "@/lib/day-group";
 import { GALLERY_GRID, GallerySizeControl, useGallerySize } from "@/components/gallery-size";
 import {
@@ -133,24 +133,26 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
 
   const dayGroups = groupByDay(items, (a) => a.created_at);
 
+  const [printNote, setPrintNote] = useState<string | null>(null);
   const printAll = async () => {
+    // ⚠️ 창은 누른 «그 순간» 연다(await 앞) — 그림을 다 받고 열면 5초가 지나 팝업 차단에 걸린다
+    const win = openPrintWindow(`${klass.name} 작품집`);
+    if (!win) return;
     setPrinting(true);
+    setPrintNote(null);
     try {
-      const printItems: PrintItem[] = [];
-      for (const a of items) {
-        const url = (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id];
-        if (!url) continue;
-        const img = await loadImg(url);
-        printItems.push({ image: img, nickname: a.nickname ?? "학생" });
-      }
-      if (printItems.length === 0) return;
-      const canvas = renderPrintSheet(printItems, { title: klass.name, cols: 2, rows: 3 });
-      const win = window.open("");
-      if (win) {
-        win.document.write(
-          `<img src="${canvas.toDataURL("image/png")}" style="width:100%" onload="print()"/>`,
-        );
-      }
+      const { failed } = await printBook(
+        win,
+        klass.name,
+        items.map((a) => ({
+          nickname: a.nickname ?? "학생",
+          url: async () => (await signedUrl(a.image_path, a.created_at)) ?? urls[a.id] ?? null,
+        })),
+      );
+      if (failed > 0) setPrintNote(`${failed}점은 불러오지 못해 작품집에서 빠졌어요. 다시 눌러 주세요.`);
+    } catch {
+      win.close();
+      setPrintNote("작품집을 만들지 못했어요. 잠시 후 다시 눌러 주세요.");
     } finally {
       setPrinting(false);
     }
@@ -164,7 +166,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
         </button>
         <div className="flex items-center gap-2">
           <GallerySizeControl size={size} onChange={setSize} />
-          <Button size="md" tone="sky" onClick={printAll} disabled={printing}>
+          <Button size="md" tone="sky" onClick={printAll} disabled={printing || items.length === 0}>
             {printing ? "준비 중…" : "🖨️ 작품집 인쇄"}
           </Button>
         </div>
@@ -173,6 +175,11 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
       {delError && (
         <p className="mb-3 rounded-card bg-danger-soft px-4 py-2 text-sm font-semibold text-danger" role="status">
           작품을 삭제하지 못했어요. 잠시 후 다시 시도해 주세요.
+        </p>
+      )}
+      {printNote && (
+        <p className="mb-3 rounded-card bg-danger-soft px-4 py-2 text-sm font-semibold text-danger" role="status">
+          {printNote}
         </p>
       )}
       {dlError && (
@@ -470,14 +477,4 @@ function dayStamp(ms: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function loadImg(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("이미지 로드 실패"));
-    img.src = url;
-  });
 }
