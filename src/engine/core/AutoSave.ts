@@ -110,8 +110,24 @@ export class AutoSave {
   /** 저장 진행 중에 들어온 flush 요청 — 끝나고 한 번 더 저장한다(대기분 유실 방지) */
   private queued = false;
 
+  /* 되살리는 동안은 쓰지 않는다 — 판이 아직 비어 있어, 그때 저장하면 되살리려던 그림을 빈 판이 덮는다
+   * (2026-12-25 재현: 그림 풀기가 9초 걸리면 안전 새로고침이 잉크 18745 → 0). 기다리던 것은 풀릴 때 다시 건다 */
+  private holds = 0;
+  get held(): boolean {
+    return this.holds > 0;
+  }
+  async whileHeld<T>(work: () => Promise<T>): Promise<T> {
+    this.holds++;
+    try {
+      return await work();
+    } finally {
+      this.holds--;
+      if (!this.held && this.pending) this.schedule(this.pending);
+    }
+  }
+
   async flush(): Promise<void> {
-    if (!this.pending) return;
+    if (!this.pending || this.held) return;
     // ⚠️ 진행 중이라고 그냥 return하면, 그때 쌓인 최신 획이 통째로 날아간다
     // (언마운트·탭 전환 flush와 겹치면 "예전 저장본만 남는" 사고 — 2026-07-13).
     if (this.saving) {
@@ -174,7 +190,7 @@ export class AutoSave {
 
   /** 페이지를 떠난다 — 아직 못 쓴 것이 있으면 기다림 없이 지금 넣는다(beforeunload·pagehide 전용) */
   flushRaw(snapshot: () => SavedState): void {
-    if ((!this.pending && !this.saving) || !this.db) return;
+    if ((!this.pending && !this.saving) || !this.db || this.held) return;
     try {
       const state = snapshot();
       const tx = this.db.transaction(STORE, "readwrite");
@@ -212,6 +228,7 @@ export class AutoSave {
    * false = 시간 안에 못 썼다(쿼터·IDB 오류) → 호출부는 새로고침하지 않는다.
    */
   async saveAndWait(snapshot: () => SavedState | Promise<SavedState>, timeoutMs = 8000): Promise<boolean> {
+    if (this.held) return false;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;

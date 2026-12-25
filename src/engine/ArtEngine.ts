@@ -2380,9 +2380,9 @@ export class ArtEngine {
   saveNow(): Promise<boolean> {
     return this.autosave.saveAndWait(() => this.snapshotState());
   }
-  /** 획을 긋는 중이거나 떠 있는 도장·글씨가 있으면 true — 이때는 새로고침하지 않는다 */
+  /** 획을 긋는 중이거나 떠 있는 도장·글씨가 있거나 그림을 되살리는 중이면 true — 이때는 새로고침하지 않는다 */
   get busy(): boolean {
-    return this.brush !== null || this.smudging || !!this.pending;
+    return this.brush !== null || this.smudging || !!this.pending || this.autosave.held;
   }
   /*
    * ⚠️ toDataURL(동기 PNG 인코딩 + base64 문자열)로 전 레이어를 굽던 것을 toBlob으로 교체.
@@ -2426,7 +2426,10 @@ export class ArtEngine {
     }
     return null;
   }
-  async restore(): Promise<boolean> {
+  restore(): Promise<boolean> {
+    return this.autosave.whileHeld(() => this.restoreSaved());
+  }
+  private async restoreSaved(): Promise<boolean> {
     this.resetSuggest(); // 히스토리 없는 픽셀 대체 — 그룹 무효
     const state = await this.autosave.restore();
     if (!state) return false;
