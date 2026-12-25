@@ -911,7 +911,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
               aria-pressed={juniorMode}
               aria-label="저학년 모드"
               title="저학년 모드: 도구를 쉬운 것만 보여줘요"
-              className={`pressable touch-target flex items-center gap-1 rounded-control px-3 py-2 text-sm font-semibold ${
+              className={`pressable touch-target flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-3 py-2 text-sm font-semibold ${
                 juniorMode ? "bg-coral-soft text-coral-deep ring-2 ring-coral/60 ring-inset" : "bg-transparent text-ink-soft hover:bg-surface-2"
               }`}
             >
