@@ -217,6 +217,14 @@ button,
   }
 }
 
+/* 헤더가 옆으로 넘치는 폭(태블릿 세로에서 반 학생 768 → 957)에서도 저장·보내기는 늘 보이게 오른쪽에 붙인다 — 밀어야 나오면 없는 것과 같다 */
+.editor-toolbar > .editor-save {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  box-shadow: -10px 0 10px 4px var(--color-paper, #fff); /* 뒤로 지나가는 단추가 스러져 «더 있다»가 보인다 */
+}
+
 /* ⋯ 메뉴 속 샌드아트·우리 반 갤러리 — 폰(⋯ 메뉴가 열리는 크기)에서만. 넓은 화면엔 헤더에 따로 있다 */
 .editor-more-phone {
   display: none !important;
