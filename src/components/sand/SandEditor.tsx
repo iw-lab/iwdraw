@@ -344,6 +344,25 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
+  /* 폰 ⋯ 메뉴 — 바깥을 누르거나 Esc 면 닫는다(그리기 화면과 같은 규칙) */
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const out = (e: PointerEvent) => {
+      if (e.target instanceof Node && !moreRef.current?.contains(e.target)) setMoreOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", out);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", out);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [moreOpen]);
+
   const exportImage = async (kind: "submit" | "download", t?: string) => {
     const eng = engineRef.current;
     if (!eng || busy) return;
@@ -418,8 +437,8 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
           </span>
         )}
         {galleryHref && (
-          <Link href={galleryHref} className="editor-context hdr-extra pressable touch-target flex shrink-0 items-center whitespace-nowrap rounded-control bg-surface-2 px-3 py-1 text-sm font-semibold text-ink-soft">
-            우리 반 갤러리
+          <Link href={galleryHref} aria-label="우리 반 갤러리" className="editor-context pressable touch-target hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-surface-2 px-3 py-1 text-sm font-semibold text-ink-soft sm:flex">
+            🖼️ <span className="hdr-extra">우리 반 갤러리</span>
           </Link>
         )}
         {/* 폰에선 모드 탭이 둘째 줄을 다 쓴다(다섯 개 + 단추들이 한 줄에 안 들어간다) */}
@@ -438,9 +457,39 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
           <Icon name="movie" className="h-5 w-5" />
         </button>
         {submits && (
-          <button onClick={() => void exportImage("download")} disabled={busy} className="hdr-extra pressable touch-target flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-surface-2 px-3 text-sm font-semibold text-ink-soft" title="그림 파일(PNG)로 저장해요">
-            내 기기에 저장
-          </button>
+          /* 폰 = ⋯ 메뉴(우리 반 갤러리·내 기기에 저장) · 넓은 화면 = 저장 단추만 헤더에 펼친다. 그리기 화면과 같은 틀(.editor-more) */
+          <div ref={moreRef} className="editor-more" data-open={moreOpen}>
+            <button
+              type="button"
+              aria-label="더보기"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((v) => !v)}
+              className="editor-more-toggle pressable touch-target hidden items-center justify-center rounded-control text-2xl text-ink-soft hover:bg-surface-2"
+            >
+              ⋯
+            </button>
+            <div className="editor-more-content">
+              {galleryHref && (
+                <Link href={galleryHref} className="editor-more-phone pressable touch-target flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-3 py-2 text-sm font-semibold text-ink-soft hover:bg-surface-2" data-testid="more-gallery">
+                  <span className="leading-none">🖼️</span>
+                  <span className="hdr-label">우리 반 갤러리</span>
+                </Link>
+              )}
+              <button
+                onClick={() => {
+                  setMoreOpen(false);
+                  void exportImage("download");
+                }}
+                disabled={busy}
+                aria-label="내 기기에 저장"
+                className="pressable touch-target flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control px-3 py-2 text-sm font-semibold text-ink-soft hover:bg-surface-2"
+                title="그림 파일(PNG)로 저장해요"
+              >
+                <Icon name="save" className="h-5 w-5 shrink-0" />
+                <span className="hdr-extra">내 기기에 저장</span>
+              </button>
+            </div>
+          </div>
         )}
         <button
           onClick={() => (submits ? setAskTitle(true) : void exportImage("download"))}
@@ -449,7 +498,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
           aria-label={submits ? "우리 반 갤러리에 보내기" : "저장하기"}
           data-testid="sand-save"
         >
-          <Icon name="save" className="h-5 w-5" />
+          {submits ? <span className="text-lg leading-none">🖼️</span> : <Icon name="save" className="h-5 w-5" />}
           <span className="editor-save-label">{submits ? "전시하기" : "저장"}</span>
         </button>
       </header>

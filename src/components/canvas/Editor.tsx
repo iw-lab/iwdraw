@@ -831,6 +831,13 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
             ⋯
           </button>
           <div className="editor-more-content">
+            {/* 폰에선 헤더의 갤러리 링크가 감춰진다 — 여기가 우리 반 갤러리로 가는 길(2026-12-25 실측: 폰에서 길 0개) */}
+            {galleryHref && (
+              <Link href={galleryHref} className={`editor-more-phone ${iconBtn}`} data-testid="more-gallery">
+                <span className="leading-none">🖼️</span>
+                <span className="hdr-label">우리 반 갤러리</span>
+              </Link>
+            )}
             {/* 도안·이어그리기 원본이 있으면 캔버스 비율이 그 그림에 묶여 있어 방향 전환이
                 아무 일도 하지 않는다(CanvasStage가 이미지 비율을 쓴다) — 라벨만 가로↔세로로
                 바뀌는 죽은 버튼이었다(2026-07-25). 아예 감춘다. */}
@@ -867,8 +874,8 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
               </span>
             </button>
             {/* 샌드아트 — 폰에서만 여기(헤더 모드 탭 다섯 개가 412px 헤더에 안 들어가 다섯째가 삐져나갔다 · 2026-11-04 사용자 폰).
-                태블릿·PC 는 모드 탭에 있고 이 단추는 감춘다(globals.css .editor-more-sand) */}
-            <Link href="/sand" className={`editor-more-sand ${iconBtn}`} aria-label="샌드아트" data-testid="more-sand">
+                태블릿·PC 는 모드 탭에 있고 이 단추는 감춘다(globals.css .editor-more-phone) */}
+            <Link href="/sand" className={`editor-more-phone ${iconBtn}`} aria-label="샌드아트" data-testid="more-sand">
               <Icon name="sand" className="h-5 w-5" />
               <span className="hdr-label">샌드아트</span>
             </Link>
