@@ -233,6 +233,7 @@ export class ArtEngine {
     // 닫으면 최근 획이 유실되던 구멍(2026-07-07). pagehide는 모바일 사파리 포함 최후 보루
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.flushAutoSave);
+      window.addEventListener("beforeunload", this.flushOnUnload);
       window.addEventListener("pagehide", this.flushOnUnload);
     }
 
@@ -245,7 +246,9 @@ export class ArtEngine {
     if (document.visibilityState === "hidden") void this.autosave.flush();
   };
   /* 새로고침·닫기: PNG 굽기는 비동기라 페이지가 먼저 사라져 방금 그은 획이 없어졌다(2026-12-25 실측: 3초 안 새로고침 = 유실,
-   * 첫 획이면 이어 그리기도 안 뜸). 이때만 화소를 그대로 넣는다 — 저장할 것이 남았을 때 한 번뿐이라 평소 비용은 없다. */
+   * 첫 획이면 이어 그리기도 안 뜸). 이때만 화소를 그대로 넣는다 — 저장할 것이 남았을 때 한 번뿐이라 평소 비용은 없다.
+   * ⚠️ beforeunload 가 본체다: 새 문서를 받아 오기 전이라 저장이 끝날 틈이 있다. pagehide 만 쓰면 새로고침 20번 중 6번은
+   * 처리 중이던 저장이 연결과 함께 취소됐다(실측). pagehide 는 beforeunload 가 없는 아이폰·아이패드의 뒤를 받친다. */
   private flushOnUnload = (): void => {
     this.autosave.flushRaw(() => this.snapshotRaw());
   };
@@ -2557,6 +2560,7 @@ export class ArtEngine {
     this.pointer.destroy();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.flushAutoSave);
+      window.removeEventListener("beforeunload", this.flushOnUnload);
       window.removeEventListener("pagehide", this.flushOnUnload);
     }
     void this.autosave.flush(); // 재마운트(가로/세로 전환 등) 시점의 대기분도 보존

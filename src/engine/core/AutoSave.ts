@@ -2,9 +2,16 @@
  * AutoSave: IndexedDB에 5초 디바운스로 캔버스 상태 저장 + 복구.
  * 브라우저 API 결합 모듈 — 순수 로직 아님(테스트는 fake-indexeddb 또는 E2E).
  */
+import { packPixels, unpackPixels } from "./pixelRuns";
+
 const DB_NAME = "arton";
 const STORE = "autosave";
 const KEY = "current";
+/** 닫히는 순간 넣은 저장본(머리 + 화소 조각들) — 평소 저장이 한 번 되면 지운다 */
+const LAST = "last";
+const LAST_RANGE = () => IDBKeyRange.bound(`${LAST}:`, `${LAST}:\uffff`);
+/** 이보다 큰 값은 브라우저가 «나중에 가져갈 파일»로 바꿔 두는데, 닫히는 페이지는 그 나중이 없다(2026-12-25 실측: 새로고침 8번 중 3번 유실) */
+const PIECE = 48 * 1024;
 
 export interface SavedState {
   savedAt: number;
@@ -23,8 +30,10 @@ export interface SavedState {
     lineWeight?: number;
     lineDark?: number;
     png?: Blob;
-    /** 페이지가 닫히는 순간 넣은 화소 그대로(PNG 로 구울 틈이 없다) — 다음 평소 저장 때 PNG 로 바뀐다 */
+    /** 페이지가 닫히는 순간의 화소 그대로(PNG 로 구울 틈이 없다) — 다음 평소 저장 때 PNG 로 바뀐다 */
     raw?: ImageData;
+    /** 저장소 안에서만: raw 를 압축해 나눈 조각 수 */
+    pieces?: number;
   }[];
   /** 무비 모드용 스트로크 로그 JSON */
   recorder: string;
@@ -44,6 +53,31 @@ function openDb(): Promise<IDBDatabase> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+function dropLast(store: IDBObjectStore): void {
+  store.delete(LAST);
+  store.delete(LAST_RANGE());
+}
+
+/** 조각을 이어 층마다 화소로 — 하나라도 모자라면 null(평소 저장본을 쓴다) */
+function unpackLast(state: SavedState, keys: string[], vals: Uint8Array[]): SavedState | null {
+  const at = new Map(keys.map((k, i) => [k, vals[i]]));
+  const layers: SavedState["layers"] = [];
+  for (const [i, l] of state.layers.entries()) {
+    const parts = Array.from({ length: l.pieces ?? 0 }, (_, k) => at.get(`${LAST}:${i}:${k}`));
+    if (!parts.length || parts.some((p) => !p)) return null;
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p!.length, 0));
+    let o = 0;
+    for (const p of parts) {
+      bytes.set(p!, o);
+      o += p!.length;
+    }
+    const px = unpackPixels(bytes, state.width * state.height);
+    if (!px) return null;
+    layers.push({ ...l, raw: new ImageData(px, state.width, state.height) });
+  }
+  return { ...state, layers };
 }
 
 export class AutoSave {
@@ -99,6 +133,7 @@ export class AutoSave {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
         tx.objectStore(STORE).put(state, KEY);
+        dropLast(tx.objectStore(STORE));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -137,14 +172,29 @@ export class AutoSave {
       .finally(() => (this.opening = false));
   }
 
-  /** 페이지가 닫힌다 — 아직 못 쓴 것이 있으면 기다림 없이 지금 넣는다(pagehide 전용) */
+  /** 페이지를 떠난다 — 아직 못 쓴 것이 있으면 기다림 없이 지금 넣는다(beforeunload·pagehide 전용) */
   flushRaw(snapshot: () => SavedState): void {
     if ((!this.pending && !this.saving) || !this.db) return;
     try {
+      const state = snapshot();
       const tx = this.db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put(snapshot(), KEY);
+      const store = tx.objectStore(STORE);
+      dropLast(store);
+      state.layers = state.layers.map(({ raw, ...l }, i) => {
+        const bytes = packPixels(raw!.data);
+        const pieces = Math.ceil(bytes.length / PIECE);
+        // slice = 조각만 담긴 새 버퍼(subarray 는 뒤의 큰 버퍼까지 통째로 실린다)
+        for (let k = 0; k < pieces; k++) store.put(bytes.slice(k * PIECE, (k + 1) * PIECE), `${LAST}:${i}:${k}`);
+        return { ...l, pieces };
+      });
+      store.put(state, LAST);
       tx.commit?.();
       this.rawSeq++;
+      const kept = this.pending ?? snapshot;
+      // 떠나려다 말았는데(이동 취소) 저장도 취소됐다면 평소 저장으로 다시 건다
+      tx.onabort = () => {
+        if (!this.pending) this.schedule(kept);
+      };
       if (this.timer) clearTimeout(this.timer);
       this.timer = null;
       this.pending = null;
@@ -183,9 +233,18 @@ export class AutoSave {
       const db = await openDb();
       const state = await new Promise<SavedState | null>((resolve, reject) => {
         const tx = db.transaction(STORE, "readonly");
-        const req = tx.objectStore(STORE).get(KEY);
-        req.onsuccess = () => resolve((req.result as SavedState) ?? null);
-        req.onerror = () => reject(req.error);
+        const store = tx.objectStore(STORE);
+        const cur = store.get(KEY);
+        const last = store.get(LAST);
+        const keys = store.getAllKeys(LAST_RANGE());
+        const vals = store.getAll(LAST_RANGE());
+        tx.oncomplete = () => {
+          const usual = (cur.result as SavedState) ?? null;
+          const l = (last.result as SavedState) ?? null;
+          const newer = l && (!usual || l.savedAt >= usual.savedAt) ? unpackLast(l, keys.result as string[], vals.result) : null;
+          resolve(newer ?? usual);
+        };
+        tx.onerror = () => reject(tx.error);
       });
       db.close();
       return state;
@@ -212,7 +271,7 @@ export class AutoSave {
       const db = await openDb();
       await new Promise<void>((resolve) => {
         const tx = db.transaction(STORE, "readwrite");
-        tx.objectStore(STORE).delete(KEY);
+        tx.objectStore(STORE).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       });
