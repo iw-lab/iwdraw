@@ -339,6 +339,26 @@ test("색: 컬러휠을 손가락으로 문질러 고르면 손을 따라온다 
   expect(got.reduce((s, v, i) => s + Math.abs(v - want[i]), 0), "문질러 간 자리의 색과 차이").toBeLessThan(40);
 });
 
+test("굵기·진하기 슬라이더도 손가락으로 끝까지 끌린다 (웨일북은 터치)", async ({ page, context }) => {
+  await open(page);
+  const cdp = await context.newCDPSession(page);
+  for (const [label, read] of [["브러시 굵기 슬라이더", "브러시 굵기"], ["진하기", "진하기"]] as const) {
+    const el = page.getByLabel(label, { exact: true });
+    await el.scrollIntoViewIfNeeded();
+    const b = (await el.boundingBox())!;
+    const v = async () => Number(await page.getByLabel(read, { exact: true }).inputValue());
+    const y = b.y + b.height / 2;
+    const send = (type: string, x?: number) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints: x === undefined ? [] : [{ x, y }] });
+    await send("touchStart", b.x + b.width * 0.9);
+    for (let i = 1; i <= 10; i++) { await send("touchMove", b.x + b.width * (0.9 - 0.07 * i)); await page.waitForTimeout(30); }
+    await send("touchEnd");
+    await page.waitForTimeout(200);
+    const got = await v();
+    console.log("RANGE-TOUCH", label, got);
+    expect(got, label).toBeLessThan(label === "진하기" ? 35 : 15);
+  }
+});
+
 /* ───────── 대칭·도형 ───────── */
 
 for (const [what, title] of [["dark", "손을 떼도 그은 쪽만 진해지지 않는다 — 도구 6종 (07-03)"], ["shape", "비친 쪽 선 굵기도 같다 — 도구 6종 (07-03)"]] as const)

@@ -159,6 +159,11 @@ button,
 .editor-no-pinch * {
   touch-action: inherit;
 }
+.editor-no-pinch .touch-none {
+  /* 손가락으로 «끄는» 조작(레이어 손잡이·컬러휠)은 브라우저 스크롤에 뺏기면 안 된다. 바로 위 `*` 규칙이 Tailwind 의
+   * .touch-none 과 특정도가 같고 뒤에 와서 이겼다 → 두 걸음 만에 pointercancel(2026-12-25 웨일북 터치 대조). */
+  touch-action: none;
+}
 .editor-no-pinch .canvas-surface,
 .editor-no-pinch .canvas-stage {
   /* 캔버스와 그 여백(작업대)은 엔진이 전부 처리한다. 여백을 pan-x pan-y로 두면 거기 닿은
