@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { PRIVACY_EFFECTIVE } from "@/components/privacy-notice-date";
 
 export const metadata: Metadata = {
   title: "개인정보처리방침 · 아트온 ArtON",
@@ -14,7 +15,9 @@ export const metadata: Metadata = {
 const OPERATOR = {
   name: "아트온 ArtON (교사 개인이 운영하는 무료 서비스)",
   contactEmail: "simssijjang@gmail.com",
-  effectiveDate: "2026년 7월 10일",
+  effectiveDate: PRIVACY_EFFECTIVE,
+  previousDate: "2026년 7월 10일",
+  noticeDate: "2026년 12월 26일",
 };
 
 function Section({
@@ -67,6 +70,17 @@ export default function PrivacyPage() {
             IP를 원본이 아닌 해시 형태로만 잠시 기록하며, 7일 후 자동
             삭제합니다.
           </li>
+          <li>
+            <b>기기 성능 기록</b>: 그리기가 느린 기기를 찾아 고치기 위해 화면
+            속도, 그림판 크기, 쓰던 붓과 레이어 수, 운영체제 종류, 처리 장치 수,
+            메모리 크기를 일부 이용에서 기록합니다. 별명·학급·그림·IP와 함께
+            저장하지 않으며, 30일 후 자동 삭제합니다.
+          </li>
+          <li>
+            <b>전시관 하트·신고</b>: 같은 기기가 하트를 거듭 누르지 못하도록 임의
+            기기 번호의 해시값을, 지나친 반복을 막기 위해 접속 IP의 해시값을
+            기록합니다.
+          </li>
         </ul>
       </Section>
 
@@ -74,13 +88,22 @@ export default function PrivacyPage() {
         <ul className="ml-4 list-disc space-y-1">
           <li>교사 회원 식별 및 로그인 인증, 학급·작품 관리 기능 제공</li>
           <li>부정 이용(무차별 대입 등) 방지 및 서비스 안정적 운영</li>
+          <li>사양이 낮은 기기에서도 잘 그려지도록 하는 속도 개선</li>
         </ul>
       </Section>
 
       <Section n={3} title="보유 및 이용 기간">
         <ul className="ml-4 list-disc space-y-1">
           <li>교사 회원정보: 회원 탈퇴 시 지체 없이 파기합니다.</li>
-          <li>학생 작품: 생성일로부터 180일(6개월) 후 자동 삭제합니다.</li>
+          <li>
+            학생 작품: 마지막으로 저장(제출)한 날부터 180일(6개월) 후 자동
+            삭제합니다. 전시용으로 이름을 가린 사본도 함께 삭제합니다.
+          </li>
+          <li>기기 성능 기록: 30일 후 자동 삭제합니다.</li>
+          <li>
+            전시관 하트의 기기 번호 해시값: 하트를 취소하거나 작품이 삭제될 때
+            함께 삭제합니다.
+          </li>
           <li>접속 로그(해시된 IP): 수집일로부터 7일 후 자동 삭제합니다.</li>
           <li>관계 법령이 정한 경우 해당 기간 동안 보관 후 파기합니다.</li>
         </ul>
@@ -89,8 +112,17 @@ export default function PrivacyPage() {
       <Section n={4} title="개인정보의 제3자 제공">
         <p>서비스는 이용자의 개인정보를 외부에 제공하지 않습니다.</p>
         <p className="mt-2">
-          교사가 고른 작품은 선행쌤(sunhaengssam.web.app) 작품 전시관에 그림만 보이며, 학생 별명·작품 제목·학교·학급 같은
-          정보는 함께 나가지 않습니다.
+          다만 교사가 골라 전시한 작품은 선행쌤(sunhaengssam.web.app) 작품
+          전시관에서 누구나 볼 수 있습니다. 공개되는 것은 그림, 전시한 때, 하트
+          수, 교사가 고른 시·도이며, 교사가 함께 걸기로 한 경우 샌드아트를 그리는
+          과정도 공개됩니다. 학생 별명·작품 제목·학교·학급 이름은 함께 내보내지
+          않습니다.
+        </p>
+        <p className="mt-2">
+          그림 안에 이름 등이 적혀 있으면 교사가 가린 뒤 전시할 수 있고, 이때는
+          가린 사본만 공개됩니다. 전시한 작품은 60일이 지나면 전시관 목록에서
+          빠지며, 그 뒤에도 교사가 전시를 내리거나 작품이 삭제될 때까지는 그림
+          주소로 열릴 수 있습니다. 교사는 언제든지 전시를 내릴 수 있습니다.
         </p>
       </Section>
 
@@ -189,6 +221,26 @@ export default function PrivacyPage() {
           본 방침은 {OPERATOR.effectiveDate}부터 적용됩니다. 내용이 변경될 경우
           시행 전에 서비스 내 공지를 통해 알려드립니다.
         </p>
+        <div id="changes" className="rounded-card bg-surface-2 p-4">
+          <p className="font-semibold text-ink">
+            바뀐 내용 (공고 {OPERATOR.noticeDate} · 시행 {OPERATOR.effectiveDate})
+          </p>
+          <ul className="ml-4 mt-1 list-disc space-y-1">
+            <li>제1조·제2조: 기기 성능 기록과 전시관 하트·신고 기록을 적었습니다.</li>
+            <li>
+              제3조: 학생 작품의 180일을 마지막으로 저장한 날부터 세는 것과, 위
+              기록들의 보관 기간을 적었습니다.
+            </li>
+            <li>
+              제4조: 전시관에 그림 말고도 전시한 때·하트 수·시·도·샌드아트 그리는
+              과정이 공개될 수 있음을 적었습니다.
+            </li>
+          </ul>
+          <p className="mt-2 text-ink-faint">
+            이전 방침은 {OPERATOR.previousDate}부터 시행했습니다. 위 항목은 이전
+            방침에 빠져 있던 실제 처리 내용을 바로잡아 적은 것입니다.
+          </p>
+        </div>
       </Section>
 
       <div className="mt-10 border-t border-cream-deep pt-4 text-xs text-ink-faint">

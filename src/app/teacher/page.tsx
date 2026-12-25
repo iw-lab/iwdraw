@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArtonLogo } from "@/components/arton-logo";
 import { hasBackend } from "@/lib/backend";
+import { PrivacyNotice } from "@/components/privacy-notice";
 import { TeacherAuth } from "./teacher-auth";
 
 export const metadata = { title: "교사 대시보드" };
@@ -17,6 +18,7 @@ export default function TeacherPage() {
         {/* 요금제 링크는 유료화 보류로 숨김(라우트 = src/app/_pricing) */}
       </header>
 
+      <PrivacyNotice />
       <div className="px-6 py-12">
         {configured ? (
           <TeacherAuth />

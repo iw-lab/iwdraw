@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PrivacyNotice } from "@/components/privacy-notice";
 import { SiteLink } from "@/components/site-link";
 import { Chip } from "@/components/ui";
 import { JoinCodeForm } from "@/components/join-code-form";
@@ -216,6 +217,7 @@ export default function LandingPage() {
         </div>
       </section>
 
+      <PrivacyNotice />
       <footer className="border-t border-line bg-paper py-8">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 text-sm text-ink-faint">
           <span>© 2026 iw corp · 아트온 ArtON</span>

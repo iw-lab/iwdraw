@@ -1573,6 +1573,11 @@ export default {
           .bind(Date.now() - PERF_KEEP_MS)
           .run()
           .catch(() => undefined),
+        // 하트·신고 횟수 칸(IP 해시) — 다음 하트가 와야만 지워져, 뜸하면 처리방침의 «7일»을 넘겨 남았다
+        env.DB.prepare("DELETE FROM showcase_like_caps WHERE day < ?")
+          .bind(Math.floor((Date.now() + 9 * 3600e3) / DAY_MS) - 6)
+          .run()
+          .catch(() => undefined),
         purgeOldJoinAttempts(env).then(
           (r) => console.log(`[cron] purged ${r.deleted} old join_attempts`),
           (e) => console.error("[cron] join_attempts purge failed", e),

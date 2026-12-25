@@ -494,6 +494,25 @@ test("A16b 교사 작품 삭제·만료 삭제: 전시용 사본도 저장소에
   await keep.stillThere();
 });
 
+test("A17b 처리방침이 실제와 맞고, 바뀐다는 공지가 첫 화면·교사 화면에 2주만 보인다 · IP 해시는 7일 안에 지워진다", async ({ browser }) => {
+  const c = await mkStudentCtx(browser);
+  const p = await c.newPage();
+  await p.clock.setFixedTime(new Date("2026-12-28T10:00:00+09:00"));
+  for (const u of ["/", "/teacher"]) { await p.goto(u); await expect(p.getByTestId("privacy-notice")).toBeVisible(); }
+  await p.getByRole("link", { name: "바뀐 내용 보기" }).click();
+  await expect(p.locator("#changes")).toContainText("시행 2027년 1월 2일");
+  const t = (await p.locator("main").innerText()).replace(/\s+/g, " ");
+  for (const w of ["교사가 고른 시·도", "그리는 과정도 공개", "기기 성능 기록", "마지막으로 저장(제출)한 날부터 180일", "가린 사본도 함께 삭제"]) expect(t).toContain(w);
+  expect(t).not.toContain("그림만 보이며");
+  await p.clock.setFixedTime(new Date("2027-01-17T10:00:00+09:00"));
+  await p.goto("/teacher"); await p.waitForTimeout(1500);
+  await expect(p.getByTestId("privacy-notice")).toHaveCount(0);
+  const day = Math.floor((Date.now() + 9 * 3600e3) / 86400e3), k = `t${Date.now()}`;
+  sql(`INSERT INTO showcase_like_caps (day, iph, n) VALUES (${day - 7}, '${k}', 1), (${day}, '${k}', 1)`);
+  await c.request.get("/__scheduled");
+  await expect.poll(() => sql(`SELECT group_concat(day) FROM showcase_like_caps WHERE iph='${k}'`), { timeout: 20_000 }).toBe(String(day));
+});
+
 test("A17 개인정보: 동의 없이 가입 불가 · 처리방침 링크 · 보안 헤더 · 쿠키", async ({ browser }) => {
   const c = await mkStudentCtx(browser);
   const page = await c.newPage();
