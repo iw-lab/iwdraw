@@ -161,6 +161,14 @@ export class LayerStack {
     if (l && !this.isLocked(l)) this.activeId = id;
   }
 
+  /** 저장본의 id·이름을 이 층이 이어받는다 — 무비 기록·다음 복원이 같은 층을 가리키게(복원 전용) */
+  adopt(layer: Layer, id: string, name: string): void {
+    layer.name = name;
+    if (layer.id === id || this.layers.some((l) => l.id === id)) return;
+    if (this.activeId === layer.id) this.activeId = id;
+    layer.id = id;
+  }
+
   setVisible(id: string, v: boolean): void {
     const l = this.layers.find((x) => x.id === id);
     if (l) l.visible = v;

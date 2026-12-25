@@ -2400,24 +2400,56 @@ export class ArtEngine {
     // 구버전 저장분(width/height 없음) 폴백 — 픽셀 경로와 같은 소스(저장 PNG 실크기)
     let imgW = 0;
     let imgH = 0;
-    for (const saved of state.layers) {
+    /* 층을 비우기 **전에** 저장본을 전부 푼다 — 한 장이라도 못 풀면 지금 화면을 건드리지 않고 그만둔다. */
+    let items: { saved: SavedState["layers"][number]; img: HTMLImageElement; blank: boolean }[];
+    try {
+      items = await Promise.all(
+        state.layers.map(async (saved) => {
+          const img = await blobToImage(saved.png);
+          return { saved, img, blank: isBlankImage(img) };
+        }),
+      );
+    } catch (err) {
+      console.error("[ArtEngine] 저장본을 읽지 못해 복원을 그만둡니다", err);
+      return false;
+    }
+    const drawn = (it: (typeof items)[number]) => !it.saved.isLineart && !it.saved.isBase;
+    /* 이미 빈 층이 쌓인 저장본(2026-12-25 이전 결함)은 여기서 걷어 낸다 — 그린 층은 절대 안 버린다. */
+    if (items.some((it) => drawn(it) && !it.blank)) items = items.filter((it) => !drawn(it) || !it.blank);
+    /* 🔴 그림이 통째로 사라지던 결함(2026-12-25 실측): 새 엔진의 층 id 는 매번 새로 만들어져 저장본과 절대 안 맞는다.
+     * 그래서 이을 때마다 저장본 층을 «덧붙여» 빈 층이 하나씩 늘었고(15분 안전 새로고침이 이걸 저절로 반복),
+     * 층 상한(8)에 닿으면 맨 뒤 = 그림이 있는 층을 버린 채 다시 저장했다.
+     * → 비어 있는 지금 층부터 채우고, 그래도 자리가 없으면 버리지 말고 맨 위 층에 겹쳐 그린다.
+     * 🔒 tests/e2e/restore-no-layer-growth.spec.ts */
+    const free = this.layers.list.filter(
+      (l) => !l.isLineart && !l.isBase && !state.layers.some((s) => s.id === l.id) && isBlankCanvas(l.canvas),
+    );
+    for (const { saved, img } of items) {
       // 역할(도안/원본)로 먼저 매칭 — 재마운트로 id가 바뀌어도 잠금 레이어가
       // 일반 레이어로 둔갑해 지우개에 뚫리는 사고 방지
-      const layer = saved.isLineart
-        ? (this.layers.lineart ?? this.layers.addLayer(saved.name, true))
-        : saved.isBase
-          ? this.layers.addBase(saved.name)
-          : (this.layers.list.find((l) => l.id === saved.id && !l.isLineart && !l.isBase) ??
-            this.layers.addLayer(saved.name));
+      let fresh = true;
+      let layer: Layer | null | undefined;
+      if (saved.isLineart) layer = this.layers.lineart ?? this.layers.addLayer(saved.name, true);
+      else if (saved.isBase) layer = this.layers.addBase(saved.name);
+      else {
+        layer = this.layers.list.find((l) => l.id === saved.id && !l.isLineart && !l.isBase) ?? free.shift();
+        if (layer) this.layers.setActive(layer.id);
+        else layer = this.layers.addLayer(saved.name);
+        if (layer) this.layers.adopt(layer, saved.id, saved.name);
+        else {
+          fresh = false;
+          layer = this.layers.list.filter((l) => !l.isLineart && !l.isBase).pop();
+        }
+      }
       if (!layer) continue;
-      const img = await blobToImage(saved.png);
       if (!imgW) {
         imgW = img.width;
         imgH = img.height;
       }
-      layer.ctx.clearRect(0, 0, this.width, this.height);
+      if (fresh) layer.ctx.clearRect(0, 0, this.width, this.height);
       /*
        * 저장 당시 캔버스 크기 ≠ 지금 캔버스 크기일 수 있다 — 선따기는 원본 사진 비율로
+      if (!fresh) continue; // 겹쳐 그린 층의 보임·진하기는 그 층 것을 그대로
        * 캔버스를 잡는데, 새로 들어오면(도안 파라미터 없음) 기본 비율로 마운트된다.
        * 1:1로 그리면 큰 그림의 좌상단만 보여 "확대된 상태"가 된다(2026-07-14 사용자 실측).
        * → 비율 유지 축소(contain) + 중앙 정렬. 크기가 같으면 리샘플 없이 그대로.
@@ -2528,6 +2560,19 @@ export class ArtEngine {
 function initialDpr(): number {
   if (typeof window === "undefined") return 1;
   const nav = navigator as Navigator & { deviceMemory?: number };
+/** 그림이 하나도 없는가 — 전 화소를 본다(줄여 보면 아주 옅은 점 하나를 놓쳐 층을 버릴 수 있다) */
+function isBlankImage(src: CanvasImageSource & { width: number; height: number }): boolean {
+  const c = document.createElement("canvas");
+  c.width = src.width;
+  c.height = src.height;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  if (!x || !c.width || !c.height) return false; // 모르면 «그림 있음» — 버리는 쪽으로 틀리지 않는다
+  x.drawImage(src, 0, 0);
+  const d = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
+  c.width = 0; // 큰 임시 캔버스는 바로 놓아준다(저사양 메모리)
+  return !d.some((v) => v !== 0);
+}
+const isBlankCanvas = (c: HTMLCanvasElement): boolean => isBlankImage(c);
   const lowEnd = (nav.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
   if (lowEnd) return 1;
   return Math.min(window.devicePixelRatio || 1, 2);
