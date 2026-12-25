@@ -89,7 +89,8 @@ export interface RendererBackend {
    * WebGL2Backend는 스트로크 버퍼를 매 프레임 destination-out으로 합성한다.
    */
   /** region = 이번 프레임에 바뀐 곳(판 좌표) — 주면 그 안만 다시 그린다(밖은 그대로 둬도 되는 자리) */
-  presentStroke(target: CanvasRenderingContext2D, region?: PxRect): void;
+  /** origin = target 캔버스의 (0,0) 이 판의 어디인가(작은 작업판). target 에는 그만큼의 이동 변환이 이미 걸려 있다 */
+  presentStroke(target: CanvasRenderingContext2D, region?: PxRect, origin?: { x: number; y: number }): void;
   /**
    * 지난 호출 이후 획이 바뀐 곳(판 좌표) — «바뀐 곳만 다시 합성»용(2026-11-17 저사양 렉).
    * "full" = 이 획은 통째로 다시 그려야 한다(수채 글레이징 등) · null = 바뀐 곳 없음. 없는 백엔드 = 늘 통째.
@@ -606,4 +607,16 @@ export function unionDabBounds(r: PxRect | null, dabs: Dab[]): PxRect | null {
     if (d.y + rad > y1) y1 = d.y + rad;
   }
   return x1 > x0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : r;
+}
+
+/** 프레임 dirty 합집합 — dab 둘레(unionDabBounds) + 이음 띠의 앞 조각 중심 둘레 */
+export function frameBounds(r: PxRect | null, dabs: Dab[]): PxRect | null {
+  let out = unionDabBounds(r, dabs);
+  for (const d of dabs) {
+    const seg = d.slice?.seg;
+    if (!seg) continue;
+    const rad = Math.max(seg.size, d.size) / 2 + 2;
+    out = unionDabBounds(out, [{ x: seg.x, y: seg.y, size: rad * 2 - 4, alpha: 0, rotation: 0 }]);
+  }
+  return out;
 }

@@ -1,6 +1,7 @@
 import type { BackendCaps, Dab, RGB } from "../types";
-import { getTipCanvas, getTipEpoch, getTipPixels, unionDabBounds, type RendererBackend, type StrokeContext } from "./backend";
-import { applyImpastoRelief, applyPaperGrain, applyPaperGrainLift, applyWetEdge, compositeGlaze, growRect, IMPASTO_REACH, type PxRect } from "./paper";
+import { frameBounds, getTipCanvas, getTipEpoch, getTipPixels, type RendererBackend, type StrokeContext } from "./backend";
+import { applyPaperGrain, applyPaperGrainLift, growRect, IMPASTO_REACH, type PxRect } from "./paper";
+import { composeStroke, intersect, type StrokeSource } from "./strokeCompose";
 import type { TipKind } from "../brushes/BrushBase";
 import { isRibbonTip } from "./ribbon";
 
@@ -199,8 +200,8 @@ export class Canvas2DBackend implements RendererBackend {
   beginStroke(ctx: StrokeContext): void {
     this.ctx = ctx;
     this.previewDabs = [];
-    this.liveStale = true;
-    this.liveDirty = null;
+    this.strokeBounds = null;
+    this.frameDirty = null;
     this.layerCtx = (ctx.layerCanvas as HTMLCanvasElement).getContext("2d");
     this.strokeCtx.clearRect(0, 0, this.width, this.height);
     // 지우개는 스트로크 버퍼가 아니라 레이어에 직접(destination-out)
@@ -210,19 +211,27 @@ export class Canvas2DBackend implements RendererBackend {
     if (!this.ctx) return;
     const eraser = this.ctx.composite === "destination-out";
     this.drawDabsInto(eraser ? this.layerCtx! : this.strokeCtx, dabs);
-    this.liveDirty = unionDabBounds(this.liveDirty, dabs);
+    this.strokeBounds = frameBounds(this.strokeBounds, dabs);
+    this.frameDirty = frameBounds(this.frameDirty, dabs);
   }
 
-  /** 라이브 프리뷰 부분 갱신 — 지난 present 이후 바뀐 영역(없으면 그대로 재사용) */
-  private liveDirty: PxRect | null = null;
-  private liveStale = true;
+  /** 이 획이 지금까지 닿은 곳(판 좌표) */
+  private strokeBounds: PxRect | null = null;
+  /** 지난 프레임 뒤 바뀐 곳 — 폴백(GPU 없는 기기)도 화면을 바뀐 곳만 다시 그린다(2026-12-25: 전에는 늘 통째였다) */
+  private frameDirty: PxRect | null = null;
+  takeFrameDirty(): PxRect | "full" | null {
+    if (!this.ctx) return "full";
+    const r = this.frameDirty;
+    this.frameDirty = null;
+    return r && growRect(r, this.ctx.impasto > 0 ? IMPASTO_REACH + 2 : 2, this.width, this.height);
+  }
 
   /** 아직 확정 안 된 꼬리(납작붓 끝 모양) — 표시에만 덧그리고 스트로크 버퍼엔 안 남긴다 */
   private previewDabs: Dab[] = [];
   setPreviewDabs(dabs: Dab[]): void {
     if (!this.ctx) return;
     // 지난 꼬리 자리도 다시 칠해야 지워진다
-    this.liveDirty = unionDabBounds(unionDabBounds(this.liveDirty, this.previewDabs), dabs);
+    this.frameDirty = frameBounds(frameBounds(this.frameDirty, this.previewDabs), dabs);
     this.previewDabs = dabs;
   }
 
@@ -352,112 +361,58 @@ export class Canvas2DBackend implements RendererBackend {
     t.restore();
   }
 
-  private liveBuf: CanvasRenderingContext2D | null = null;
+  private readonly source: StrokeSource = {
+    grab: (dst, S) => {
+      dst.drawImage(this.strokeBuf, S.x, S.y, S.w, S.h, 0, 0, S.w, S.h);
+      if (!this.previewDabs.length) return;
+      dst.save();
+      dst.translate(-S.x, -S.y);
+      this.drawDabsInto(dst, this.previewDabs);
+      dst.restore();
+    },
+    direct: (t, R) => t.drawImage(this.strokeBuf, R.x, R.y, R.w, R.h, R.x, R.y, R.w, R.h),
+  };
+  /* 종이 결은 버퍼에 못 넣고(셰이더 없음) 합성 때 얹는다 — 프리뷰·최종 같은 순서(임파스토 → 결) */
+  private readonly grainedSource: StrokeSource = {
+    ...this.source,
+    // 불투명 매체(grainLift)는 백화, 그 외는 알파 침식
+    grain: (dst, S) => {
+      const c = this.ctx!;
+      if (c.grainLift) {
+        const dk = 1 - Math.max(c.color.r, c.color.g, c.color.b) / 255;
+        applyPaperGrainLift(dst, this.width, this.height, c.paperGrain, c.paperKind, dk, S, S);
+      } else applyPaperGrain(dst, this.width, this.height, c.paperGrain, c.paperKind, S, S);
+    },
+  };
 
-  presentStroke(target: CanvasRenderingContext2D): void {
+  /** 획이 있는 곳 — 후처리가 번지는 거리까지 */
+  private inkRect(b: PxRect | null): PxRect | null {
+    return b && this.ctx && growRect(b, this.ctx.impasto > 0 ? IMPASTO_REACH + 2 : 2, this.width, this.height);
+  }
+
+  presentStroke(target: CanvasRenderingContext2D, region?: PxRect, origin?: { x: number; y: number }): void {
     if (!this.ctx) return;
     // 지우개는 레이어에 직접 그려져 이미 실시간으로 보임
     if (this.ctx.composite === "destination-out") return;
-    // 종이 결·임파스토를 프리뷰에도 실시간 적용("떼는 순간 질감·명암이 변하는" 팝인 제거)
-    let src: HTMLCanvasElement = this.strokeBuf;
-    if (this.ctx.paperGrain > 0 || this.ctx.impasto > 0 || this.previewDabs.length) {
-      if (!this.liveBuf) {
-        const c = document.createElement("canvas");
-        c.width = this.width;
-        c.height = this.height;
-        this.liveBuf = c.getContext("2d")!;
-      }
-      // 바뀐 영역만 다시 만든다 — 매 프레임 캔버스 전체 임파스토·결은 저사양에서 프레임당 100ms+
-      // (2026-10-08 CPU 4배 감속 실측, 사용자 «중간중간 끊긴다»). 릴리프는 둘레까지 번지니 그만큼 넓힌다.
-      const L = this.liveBuf;
-      const reach = this.ctx.impasto > 0 ? IMPASTO_REACH : 1;
-      // 획 시작 = 버퍼가 비어 있으니 지우기만 하고, 그다음부터는 dab 이 닿은 곳만
-      if (this.liveStale) L.clearRect(0, 0, this.width, this.height);
-      const R = this.liveDirty && growRect(this.liveDirty, reach, this.width, this.height);
-      if (R && R.w > 0 && R.h > 0) {
-        const part = R;
-        L.clearRect(R.x, R.y, R.w, R.h);
-        L.drawImage(this.strokeBuf, R.x, R.y, R.w, R.h, R.x, R.y, R.w, R.h);
-        if (this.previewDabs.length) {
-          L.save();
-          L.beginPath();
-          L.rect(R.x, R.y, R.w, R.h);
-          L.clip();
-          this.drawDabsInto(L, this.previewDabs);
-          L.restore();
-        }
-        // endStroke와 같은 순서(임파스토 → 종이 결) — 프리뷰=최종
-        if (this.ctx.impasto > 0)
-          applyImpastoRelief(L, this.width, this.height, this.ctx.impasto, this.ctx.impastoShadow, part);
-        if (this.ctx.paperGrain > 0) this.grain(L, part);
-      }
-      this.liveStale = false;
-      this.liveDirty = null;
-      src = L.canvas;
-    }
-    if (this.ctx.composite === "glaze") {
-      compositeGlaze(target, src, this.width, this.height);
-      return;
-    }
-    target.save();
-    target.globalAlpha = this.ctx.strokeOpacity; // wash 획 전체 불투명도(프리뷰=최종)
-    target.globalCompositeOperation =
-      this.ctx.composite === "multiply"
-        ? "multiply"
-        : this.ctx.composite === "darken"
-          ? "darken"
-          : this.ctx.composite === "lighter"
-            ? "lighter"
-            : "source-over";
-    target.drawImage(src, 0, 0);
-    target.restore();
-  }
-
-  /** 종이 결 적용 — 불투명 매체(grainLift)는 백화, 그 외는 알파 침식(라이브/최종 공용) */
-  private grain(target: CanvasRenderingContext2D, rect?: PxRect): void {
-    const c = this.ctx!;
-    if (c.grainLift) {
-      const dk = 1 - Math.max(c.color.r, c.color.g, c.color.b) / 255;
-      applyPaperGrainLift(target, this.width, this.height, c.paperGrain, c.paperKind, dk, rect);
-    } else {
-      applyPaperGrain(target, this.width, this.height, c.paperGrain, c.paperKind, rect);
-    }
+    const ink = this.inkRect(frameBounds(this.strokeBounds, this.previewDabs));
+    const R = ink && region ? intersect(ink, region) : ink;
+    if (!R) return;
+    composeStroke(target, this.ctx, this.ctx.paperGrain > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
+      final: false,
+      origin,
+      tail: this.previewDabs.length > 0,
+    });
   }
 
   endStroke(): void {
     if (!this.ctx || !this.layerCtx) return;
     this.previewDabs = []; // 꼬리는 brush.end() 가 확정 dab 으로 이미 그렸다
-    if (this.ctx.composite === "destination-out") {
-      this.ctx = null;
-      return; // 지우개는 이미 레이어에 직접 반영됨
-    }
-    // wet edge(실루엣 가장자리 안료 몰림) → 종이 결 순서로 후처리
-    // (종이 결은 presentStroke 라이브 경로와 동일 — 프리뷰=최종)
-    if (this.ctx.wetEdge > 0) {
-      applyWetEdge(this.strokeCtx, this.width, this.height, this.ctx.wetEdge, this.ctx.paperKind);
-    }
-    if (this.ctx.impasto > 0) {
-      applyImpastoRelief(this.strokeCtx, this.width, this.height, this.ctx.impasto, this.ctx.impastoShadow);
-    }
-    if (this.ctx.paperGrain > 0) this.grain(this.strokeCtx);
-    // 스트로크 버퍼를 레이어에 1회 합성 — 브러시 composite 반영(라이브 프리뷰와 동일해야 함)
-    if (this.ctx.composite === "glaze") {
-      compositeGlaze(this.layerCtx, this.strokeBuf, this.width, this.height);
-      this.ctx = null;
-      return;
-    }
-    this.layerCtx.save();
-    this.layerCtx.globalAlpha = this.ctx.strokeOpacity;
-    this.layerCtx.globalCompositeOperation =
-      this.ctx.composite === "multiply"
-        ? "multiply"
-        : this.ctx.composite === "darken"
-          ? "darken"
-          : this.ctx.composite === "lighter"
-            ? "lighter"
-            : "source-over";
-    this.layerCtx.drawImage(this.strokeBuf, 0, 0);
-    this.layerCtx.restore();
+    // 지우개는 이미 레이어에 직접 반영됨
+    const R = this.ctx.composite === "destination-out" ? null : this.inkRect(this.strokeBounds);
+    if (R)
+      composeStroke(this.layerCtx, this.ctx, this.ctx.paperGrain > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
+        final: true,
+      });
     this.ctx = null;
   }
 

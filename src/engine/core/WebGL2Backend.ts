@@ -1,7 +1,8 @@
 import type { BackendCaps, Dab, RGB } from "../types";
-import { getTipCanvas, getTipEpoch, getTipPixels, makeTipHighlightCanvas, unionDabBounds, type RendererBackend, type StrokeContext } from "./backend";
+import { frameBounds, getTipEpoch, getTipPixels, makeTipHighlightCanvas, type RendererBackend, type StrokeContext } from "./backend";
 import { isRibbonTip } from "./ribbon";
-import { applyImpastoRelief, applyWetEdge, compositeGlaze, growRect, IMPASTO_REACH, paperGrainTile, type PaperKind, type PxRect } from "./paper";
+import { growRect, IMPASTO_REACH, paperGrainTile, WORK, type PaperKind, type PxRect } from "./paper";
+import { composeStroke, intersect, type StrokeSource } from "./strokeCompose";
 import type { TipKind } from "../brushes/BrushBase";
 
 /*
@@ -99,6 +100,9 @@ float paintH(vec2 q) {
 }
 void main() {
   vec4 t = texture(u_tip, v_uv);
+  float tipHl = texture(u_tipHl, v_uv).a; // 밉맵 텍스처라 갈림길(return) 앞에서 읽는다
+  // 팁의 빈 곳은 아래를 다 돌아도 결과가 0 — 저사양 GPU 에서 붓 네모의 귀퉁이 셈을 건너뛴다
+  if (t.a == 0.0) { frag = vec4(0.0); return; }
   // u_color.a는 1을 넘을 수 있다(수채: 팁 플래토 0.94×필압을 뚫고 내부를 포화시키는 부스트).
   // premultiplied 저장이라 a>1이면 색이 왜곡되므로 반드시 여기서 클램프.
   float a = min(1.0, t.a * u_color.a);
@@ -131,7 +135,7 @@ void main() {
   float dk = 1.0 - max(col.r, max(col.g, col.b)); // 검을수록 1
   // 붓 방향 밝은 스트릭(마른 붓털 하이라이트) — 밝은 값은 wash(MAX)에서 살아남아
   // 덧칠 내부에도 붓결이 유지된다(어두운 골은 MAX가 지움 — i-scream 비교 실측)
-  float hl = mix(texture(u_tipHl, v_uv).a, t.g, u_hlTip) * u_streaks;
+  float hl = mix(tipHl, t.g, u_hlTip) * u_streaks;
   // 백화 모드의 밝은 색: 결 이랑 흰색 혼입 + 스트릭. 합산 캡 0.34 — 0.5는 채도 높은
   // 색(로열블루)이 분필처럼 바랜다("흰색 섞은 듯", 2026-07-06 사용자 실측). 직조는
   // 획 전체에 상시 깔리는 항이라 특히 낮게(0.4) — 스트릭은 국소라 좀 더 허용.
@@ -213,18 +217,15 @@ void main() {
 
 const FULLSCREEN_VS = `#version 300 es
 in vec2 a_pos;
-out vec2 v_uv;
-void main() {
-  v_uv = a_pos * 0.5 + 0.5;
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-}`;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 
+// 창 복사 — 획 버퍼의 한 칸(u_off 부터)을 1:1 로. 보간 없음(texelFetch)
 const COPY_FS = `#version 300 es
 precision highp float;
-in vec2 v_uv;
 uniform sampler2D u_tex;
+uniform ivec2 u_off;
 out vec4 frag;
-void main() { frag = texture(u_tex, v_uv); }`;
+void main() { frag = texelFetch(u_tex, ivec2(gl_FragCoord.xy) + u_off, 0); }`;
 
 /** 물감 높이 출처 — 주소에 ?relief=ff 면 Firefly 높이 타일(비교 실험), 아니면 절차(기본, 2026-10-08 사용자 수용 상태) */
 function paintHeightMode(): "ff" | "proc" {
@@ -272,6 +273,8 @@ export class WebGL2Backend implements RendererBackend {
 
   private dabProg: WebGLProgram;
   private copyProg: WebGLProgram;
+  private uCopyTex: WebGLUniformLocation | null;
+  private uCopyOff: WebGLUniformLocation | null;
 
   private quadVao: WebGLVertexArrayObject;
   private fsVao: WebGLVertexArrayObject;
@@ -282,12 +285,12 @@ export class WebGL2Backend implements RendererBackend {
   private paperTex = new Map<PaperKind, WebGLTexture>();
 
   private ctx: StrokeContext | null = null;
-  /** 종이 결 모듈레이션 등 2D 포스트프로세스용(지연 생성) */
-  private post2d: CanvasRenderingContext2D | null = null;
-  /** 임파스토 라이브 프리뷰 캐시 — 획이 변한 프레임만 릴리프 재계산(팬·줌 리컴포짓 절약) */
-  private live2d: CanvasRenderingContext2D | null = null;
-  private strokeRev = 0;
-  private liveRev = -1;
+  /** 이 획이 지금까지 닿은 곳(판 좌표) — 그 밖은 버퍼가 비어 있다 */
+  private strokeBounds: PxRect | null = null;
+  /** 아직 버퍼에 안 찍은 dab — 한 프레임에 한 번만 찍는다(모바일 GPU 는 패스마다 버퍼 전체를 읽고 쓴다) */
+  private pendingDabs: Dab[] = [];
+  private pendingBounds: PxRect | null = null;
+  private uniforms = new Map<string, WebGLUniformLocation | null>();
   private lostCb: (() => void) | null = null;
   private handleLost = (e: Event) => {
     e.preventDefault();
@@ -300,9 +303,16 @@ export class WebGL2Backend implements RendererBackend {
     private readonly height: number,
   ) {
     const glCanvas = document.createElement("canvas");
-    glCanvas.width = width;
-    glCanvas.height = height;
-    const gl = glCanvas.getContext("webgl2", { premultipliedAlpha: true, alpha: true });
+    /* 화면 버퍼는 작은 창(WORK×WORK) — 획은 strokeFbo 에 있고 여기는 2D 로 넘기는 통로다(2026-12-25 저사양 렉).
+     * 그림판 크기 + 기본값(antialias 켬)이면 프레임마다 4배 표본 버퍼 전체를 풀고(resolve) 전체를 2D 로 복사했다. */
+    glCanvas.width = glCanvas.height = WORK;
+    const gl = glCanvas.getContext("webgl2", {
+      premultipliedAlpha: true,
+      alpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+    });
     if (!gl) throw new Error("WebGL2 컨텍스트 생성 실패");
     this.gl = gl;
     this.glCanvas = glCanvas;
@@ -311,6 +321,8 @@ export class WebGL2Backend implements RendererBackend {
 
     this.dabProg = link(gl, QUAD_VS, DAB_FS);
     this.copyProg = link(gl, FULLSCREEN_VS, COPY_FS);
+    this.uCopyTex = gl.getUniformLocation(this.copyProg, "u_tex");
+    this.uCopyOff = gl.getUniformLocation(this.copyProg, "u_off");
 
     this.quadVao = this.makeQuadVao(this.dabProg);
     this.fsVao = this.makeFsVao(this.copyProg);
@@ -467,9 +479,10 @@ export class WebGL2Backend implements RendererBackend {
   beginStroke(ctx: StrokeContext): void {
     this.ctx = ctx;
     this.previewDabs = [];
-    this.strokeRev++;
-    this.liveRev = -1;
-    this.liveDirty = null;
+    this.pendingDabs = [];
+    this.pendingBounds = null;
+    this.strokeBounds = null;
+    this.frameDirty = null;
     const gl = this.gl;
     // 스트로크 버퍼 클리어
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.strokeFbo.fb);
@@ -481,10 +494,20 @@ export class WebGL2Backend implements RendererBackend {
 
   drawDabs(dabs: Dab[]): void {
     if (!this.ctx) return;
-    this.strokeRev++;
-    this.drawDabsInto(this.strokeFbo.fb, dabs);
-    this.liveDirty = unionDabBounds(this.liveDirty, dabs);
+    for (const d of dabs) this.pendingDabs.push(d);
+    this.pendingBounds = frameBounds(this.pendingBounds, dabs);
+    this.strokeBounds = frameBounds(this.strokeBounds, dabs);
     this.frameDirty = frameBounds(this.frameDirty, dabs);
+  }
+
+  /** 밀린 dab 을 획 버퍼에 찍는다 */
+  private flushDabs(): void {
+    if (!this.pendingDabs.length || !this.pendingBounds) return;
+    const b = growRect(this.pendingBounds, 1, this.width, this.height);
+    if (b.w > 0 && b.h > 0)
+      this.drawDabsInto(this.strokeFbo.fb, this.pendingDabs, 0, 0, { x: b.x, y: this.height - (b.y + b.h), w: b.w, h: b.h });
+    this.pendingDabs = [];
+    this.pendingBounds = null;
   }
 
   /* 프레임마다 바뀐 곳(판 좌표) — «바뀐 곳만 다시 합성»(2026-11-17 저사양 렉: 획 중 매 프레임 판 전체를 4~5번 통째로 그렸다).
@@ -509,25 +532,29 @@ export class WebGL2Backend implements RendererBackend {
     return growRect(r, pad, this.width, this.height);
   }
 
-  /** 라이브 임파스토 부분 갱신 — 지난 계산 이후 바뀐 영역 */
-  private liveDirty: PxRect | null = null;
-
   /** 아직 확정 안 된 꼬리(납작붓 끝 모양) — 표시에만 덧그리고 스트로크 버퍼엔 안 남긴다 */
   private previewDabs: Dab[] = [];
   setPreviewDabs(dabs: Dab[]): void {
     if (!this.ctx) return;
     // 지난 꼬리 자리도 다시 칠해야 지워진다
-    this.liveDirty = unionDabBounds(unionDabBounds(this.liveDirty, this.previewDabs), dabs);
     this.frameDirty = frameBounds(frameBounds(this.frameDirty, this.previewDabs), dabs);
     this.previewDabs = dabs;
-    this.strokeRev++;
   }
 
-  private drawDabsInto(fb: WebGLFramebuffer | null, dabs: Dab[]): void {
+  private uni(name: string): WebGLUniformLocation | null {
+    let u = this.uniforms.get(name);
+    if (u === undefined) this.uniforms.set(name, (u = this.gl.getUniformLocation(this.dabProg, name)));
+    return u;
+  }
+
+  /** vx·vy = 판의 왼쪽 아래가 버퍼의 어디에 오나(창에 그릴 때 음수) · clip = 버퍼 좌표 가위(원점 왼쪽 아래) */
+  private drawDabsInto(fb: WebGLFramebuffer | null, dabs: Dab[], vx: number, vy: number, clip: PxRect): void {
     if (!this.ctx) return;
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    gl.viewport(0, 0, this.width, this.height);
+    gl.viewport(vx, vy, this.width, this.height);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(clip.x, clip.y, clip.w, clip.h);
     gl.useProgram(this.dabProg);
     gl.bindVertexArray(this.quadVao);
     gl.enable(gl.BLEND);
@@ -547,48 +574,48 @@ export class WebGL2Backend implements RendererBackend {
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tipTexture(this.ctx.tip));
-    gl.uniform1i(gl.getUniformLocation(this.dabProg, "u_tip"), 0);
+    gl.uniform1i(this.uni("u_tip"), 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.paperTexture(this.ctx.paperKind));
-    gl.uniform1i(gl.getUniformLocation(this.dabProg, "u_paper"), 1);
+    gl.uniform1i(this.uni("u_paper"), 1);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.tipHlTexture(this.ctx.tip));
-    gl.uniform1i(gl.getUniformLocation(this.dabProg, "u_tipHl"), 2);
+    gl.uniform1i(this.uni("u_tipHl"), 2);
     // 지우개는 종이 결·반점 미적용(기존 endStroke 정책과 동일)
     const eraser = this.ctx.composite === "destination-out";
-    gl.uniform1f(gl.getUniformLocation(this.dabProg, "u_grain"), eraser ? 0 : this.ctx.paperGrain);
-    gl.uniform1f(gl.getUniformLocation(this.dabProg, "u_grainLift"), this.ctx.grainLift ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(this.dabProg, "u_streaks"), eraser ? 0 : this.ctx.streaks);
-    gl.uniform1f(gl.getUniformLocation(this.dabProg, "u_hlTip"), isRibbonTip(this.ctx.tip) ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(this.dabProg, "u_cloud"), eraser ? 0 : this.ctx.washCloud);
+    gl.uniform1f(this.uni("u_grain"), eraser ? 0 : this.ctx.paperGrain);
+    gl.uniform1f(this.uni("u_grainLift"), this.ctx.grainLift ? 1 : 0);
+    gl.uniform1f(this.uni("u_streaks"), eraser ? 0 : this.ctx.streaks);
+    gl.uniform1f(this.uni("u_hlTip"), isRibbonTip(this.ctx.tip) ? 1 : 0);
+    gl.uniform1f(this.uni("u_cloud"), eraser ? 0 : this.ctx.washCloud);
     gl.uniform1f(
-      gl.getUniformLocation(this.dabProg, "u_edgeNoise"),
+      this.uni("u_edgeNoise"),
       eraser ? 0 : this.ctx.edgeNoise,
     );
     gl.activeTexture(gl.TEXTURE0);
-    gl.uniform2f(gl.getUniformLocation(this.dabProg, "u_resolution"), this.width, this.height);
-    const uCenter = gl.getUniformLocation(this.dabProg, "u_center");
-    const uSize = gl.getUniformLocation(this.dabProg, "u_size");
-    const uRot = gl.getUniformLocation(this.dabProg, "u_rot");
-    const uLen = gl.getUniformLocation(this.dabProg, "u_len");
-    const uUvr = gl.getUniformLocation(this.dabProg, "u_uvr");
-    const uColor = gl.getUniformLocation(this.dabProg, "u_color");
-    const uSeg = gl.getUniformLocation(this.dabProg, "u_seg");
-    const uArc = gl.getUniformLocation(this.dabProg, "u_arc");
+    gl.uniform2f(this.uni("u_resolution"), this.width, this.height);
+    const uCenter = this.uni("u_center");
+    const uSize = this.uni("u_size");
+    const uRot = this.uni("u_rot");
+    const uLen = this.uni("u_len");
+    const uUvr = this.uni("u_uvr");
+    const uColor = this.uni("u_color");
+    const uSeg = this.uni("u_seg");
+    const uArc = this.uni("u_arc");
     const useFF = paintHeightMode() === "ff";
-    gl.uniform1f(gl.getUniformLocation(this.dabProg, "u_paintTex"), useFF && this.paintHeightReady ? 1 : 0);
+    gl.uniform1f(this.uni("u_paintTex"), useFF && this.paintHeightReady ? 1 : 0);
     if (useFF) {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.paintHeightTexture());
-      gl.uniform1i(gl.getUniformLocation(this.dabProg, "u_paintHeight"), 3);
+      gl.uniform1i(this.uni("u_paintHeight"), 3);
       gl.activeTexture(gl.TEXTURE0);
     }
     gl.uniform1f(
-      gl.getUniformLocation(this.dabProg, "u_paintAmt"),
+      this.uni("u_paintAmt"),
       this.ctx.composite === "destination-out" || !isRibbonTip(this.ctx.tip) ? 0 : 1,
     );
-    const uP0 = gl.getUniformLocation(this.dabProg, "u_p0");
-    const uN0 = gl.getUniformLocation(this.dabProg, "u_n0");
+    const uP0 = this.uni("u_p0");
+    const uN0 = this.uni("u_n0");
 
     // dab별 팁 오버라이드(글리터 별 글린트) — 팁이 바뀔 때만 텍스처 리바인드.
     // 글리터도 베이스 dab이 연속이고 입자가 간헐이라 리바인드는 이벤트당 몇 회 수준.
@@ -627,6 +654,7 @@ export class WebGL2Backend implements RendererBackend {
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
     gl.bindVertexArray(null);
+    gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -634,140 +662,70 @@ export class WebGL2Backend implements RendererBackend {
     return false; // 시간 진행 시뮬 없음
   }
 
-  /** strokeFbo → glCanvas(기본 프레임버퍼) 복사 — 프리뷰/합성 공용 */
-  private blitStrokeToScreen(region?: PxRect): void {
+  /** 획 버퍼의 R 을 창(WORK×WORK) 한 칸씩 화면 버퍼로 옮겨 넘긴다 — each(창, 판 x, 판 y, 폭, 높이). 창의 왼쪽 위 = 그 칸 */
+  private eachWindow(R: PxRect, each: (win: HTMLCanvasElement, x: number, y: number, w: number, h: number) => void): void {
+    this.flushDabs();
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.width, this.height);
-    // 부분 합성: 바뀐 곳만 복사(GL 원점은 왼쪽 아래 — y 를 뒤집는다). 밖은 이번 프레임에 안 읽는다
-    if (region) {
-      gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(region.x, this.height - (region.y + region.h), region.w, region.h);
+    for (let y = R.y; y < R.y + R.h; y += WORK) {
+      for (let x = R.x; x < R.x + R.w; x += WORK) {
+        const w = Math.min(WORK, R.x + R.w - x);
+        const h = Math.min(WORK, R.y + R.h - y);
+        const offY = this.height - y - WORK; // GL 원점은 왼쪽 아래 — 창 맨 윗줄 = 판의 y 줄
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, WORK, WORK);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, WORK - h, w, h);
+        gl.disable(gl.BLEND); // 덮어쓰기라 지울 필요도 없다(창의 나머지는 안 읽는다)
+        gl.useProgram(this.copyProg);
+        gl.bindVertexArray(this.fsVao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.strokeFbo.tex);
+        gl.uniform1i(this.uCopyTex, 0);
+        gl.uniform2i(this.uCopyOff, x, offY);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindVertexArray(null);
+        gl.disable(gl.SCISSOR_TEST);
+        if (this.previewDabs.length) this.drawDabsInto(null, this.previewDabs, -x, -offY, { x: 0, y: WORK - h, w, h });
+        each(this.glCanvas, x, y, w, h);
+      }
     }
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.copyProg);
-    gl.bindVertexArray(this.fsVao);
-    gl.disable(gl.BLEND);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.strokeFbo.tex);
-    gl.uniform1i(gl.getUniformLocation(this.copyProg, "u_tex"), 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindVertexArray(null);
-    if (region) gl.disable(gl.SCISSOR_TEST);
   }
 
-  presentStroke(target: CanvasRenderingContext2D, region?: PxRect): void {
+  private readonly source: StrokeSource = {
+    grab: (dst, S) => this.eachWindow(S, (win, x, y, w, h) => dst.drawImage(win, 0, 0, w, h, x - S.x, y - S.y, w, h)),
+    direct: (t, R) => this.eachWindow(R, (win, x, y, w, h) => t.drawImage(win, 0, 0, w, h, x, y, w, h)),
+  };
+
+  /** 획이 있는 곳 — 후처리가 번지는 거리까지 */
+  private inkRect(b: PxRect | null): PxRect | null {
+    if (!b || !this.ctx) return null;
+    return growRect(b, this.ctx.impasto > 0 ? IMPASTO_REACH + 2 : 2, this.width, this.height);
+  }
+
+  presentStroke(target: CanvasRenderingContext2D, region?: PxRect, origin?: { x: number; y: number }): void {
     if (!this.ctx) return;
-    this.blitStrokeToScreen(region);
-    if (this.previewDabs.length) this.drawDabsInto(null, this.previewDabs);
-    const c = this.ctx.composite;
-    if (c === "glaze") {
-      // 수채 글레이징(겹침 1단계 진해짐 + 포화) — 프리뷰=최종(endStroke와 같은 함수)
-      compositeGlaze(target, this.glCanvas, this.width, this.height, region);
-      return;
-    }
-    // 임파스토 릴리프는 프리뷰=최종(같은 함수) — 손 떼는 순간 명암이 변하는
-    // 팝인 제거(2026-07-10 사용자 실측: "유화 손 떼면 색이 변한다").
-    // 획이 변한 프레임만 재계산(리비전 캐시) — 팬·줌 리컴포짓은 캐시 재사용.
-    let src: HTMLCanvasElement = this.glCanvas;
-    if (this.ctx.impasto > 0 && c !== "destination-out") {
-      if (!this.live2d) {
-        const cv = document.createElement("canvas");
-        cv.width = this.width;
-        cv.height = this.height;
-        this.live2d = cv.getContext("2d")!;
-      }
-      if (this.liveRev !== this.strokeRev) {
-        // 바뀐 영역(+릴리프 도달 거리)만 다시 — 매 프레임 캔버스 전체는 저사양에서 끊겼다(2026-10-08 실측)
-        // 획 시작 = 버퍼가 비어 있으니 지우기만 하고, 그다음부터는 dab 이 닿은 곳만
-        if (this.liveRev < 0) this.live2d.clearRect(0, 0, this.width, this.height);
-        const R = this.liveDirty && growRect(this.liveDirty, IMPASTO_REACH, this.width, this.height);
-        if (R && R.w > 0 && R.h > 0) {
-          this.live2d.clearRect(R.x, R.y, R.w, R.h);
-          this.live2d.drawImage(this.glCanvas, R.x, R.y, R.w, R.h, R.x, R.y, R.w, R.h);
-          applyImpastoRelief(
-            this.live2d,
-            this.width,
-            this.height,
-            this.ctx.impasto,
-            this.ctx.impastoShadow,
-            R,
-          );
-        }
-        this.liveRev = this.strokeRev;
-        this.liveDirty = null;
-      }
-      src = this.live2d.canvas;
-    }
-    target.save();
-    target.globalAlpha = this.ctx.strokeOpacity; // wash 획 전체 불투명도(프리뷰=최종)
-    target.globalCompositeOperation =
-      c === "destination-out"
-        ? "destination-out"
-        : c === "multiply"
-          ? "multiply"
-          : c === "darken"
-            ? "darken"
-            : c === "lighter"
-              ? "lighter"
-              : "source-over";
-    if (region) target.drawImage(src, region.x, region.y, region.w, region.h, region.x, region.y, region.w, region.h);
-    else target.drawImage(src, 0, 0);
-    target.restore();
+    // 획이 없는 곳은 어떤 합성에서도 그대로다 — 겹치는 곳만
+    const ink = this.inkRect(frameBounds(this.strokeBounds, this.previewDabs));
+    const R = ink && region ? intersect(ink, region) : ink;
+    if (R) composeStroke(target, this.ctx, this.source, R, this.width, this.height, { final: false, origin });
   }
 
   endStroke(): void {
     if (!this.ctx) return;
     this.previewDabs = []; // 꼬리는 brush.end() 가 확정 dab 으로 이미 그렸다
-    // 스트로크 버퍼(premultiplied)를 화면 캔버스로 복사해 2D 레이어에 합성
-    this.blitStrokeToScreen();
-
     // 종이 결·마른 붓 반점은 dab 셰이더에서 실시간 적용됨(프리뷰=최종 — 펜 뗄 때
     // 구멍 팝인 금지, 2026-07-06 사용자 실측). wet edge·임파스토 릴리프만 2D 후처리
-    let src: HTMLCanvasElement = this.glCanvas;
-    const post = this.ctx.wetEdge > 0 || this.ctx.impasto > 0;
-    if (post && this.ctx.composite !== "destination-out") {
-      if (!this.post2d) {
-        const c = document.createElement("canvas");
-        c.width = this.width;
-        c.height = this.height;
-        this.post2d = c.getContext("2d")!;
-      }
-      this.post2d.clearRect(0, 0, this.width, this.height);
-      this.post2d.drawImage(this.glCanvas, 0, 0);
-      if (this.ctx.wetEdge > 0)
-        applyWetEdge(this.post2d, this.width, this.height, this.ctx.wetEdge, this.ctx.paperKind);
-      if (this.ctx.impasto > 0)
-        applyImpastoRelief(this.post2d, this.width, this.height, this.ctx.impasto, this.ctx.impastoShadow);
-      src = this.post2d.canvas;
-    }
-
+    const R = this.inkRect(this.strokeBounds);
     const layerCtx = (this.ctx.layerCanvas as HTMLCanvasElement).getContext("2d")!;
-    if (this.ctx.composite === "glaze") {
-      compositeGlaze(layerCtx, src, this.width, this.height);
-      this.ctx = null;
-      return;
-    }
-    layerCtx.save();
-    layerCtx.globalAlpha = this.ctx.strokeOpacity;
-    if (this.ctx.composite === "destination-out") {
-      layerCtx.globalCompositeOperation = "destination-out";
-    } else if (this.ctx.composite === "multiply") {
-      layerCtx.globalCompositeOperation = "multiply";
-    } else if (this.ctx.composite === "darken") {
-      layerCtx.globalCompositeOperation = "darken";
-    } else if (this.ctx.composite === "lighter") {
-      layerCtx.globalCompositeOperation = "lighter";
-    }
-    layerCtx.drawImage(src, 0, 0);
-    layerCtx.restore();
+    if (R) composeStroke(layerCtx, this.ctx, this.source, R, this.width, this.height, { final: true });
     this.ctx = null;
   }
 
   cancelStroke(): void {
     // 버퍼는 다음 beginStroke가 클리어 — ctx만 끊으면 present/end가 no-op
     this.previewDabs = [];
+    this.pendingDabs = [];
+    this.pendingBounds = null;
     this.ctx = null;
   }
 
@@ -817,16 +775,4 @@ export function tryCreateWebGL2Backend(
   } catch {
     return null;
   }
-}
-
-/** 프레임 dirty 합집합 — dab 둘레(unionDabBounds) + 이음 띠의 앞 조각 중심 둘레 */
-function frameBounds(r: PxRect | null, dabs: Dab[]): PxRect | null {
-  let out = unionDabBounds(r, dabs);
-  for (const d of dabs) {
-    const seg = d.slice?.seg;
-    if (!seg) continue;
-    const rad = Math.max(seg.size, d.size) / 2 + 2;
-    out = unionDabBounds(out, [{ x: seg.x, y: seg.y, size: rad * 2 - 4, alpha: 0, rotation: 0 }]);
-  }
-  return out;
 }

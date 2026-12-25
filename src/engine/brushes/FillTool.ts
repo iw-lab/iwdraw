@@ -11,6 +11,8 @@ export interface FillOptions {
   tolerance?: number;
   /** width*height 크기. 0이 아닌 값 = 벽(라인아트) */
   barrier?: Uint8Array | null;
+  /** 칠할 곳이 정해졌고 아직 안 칠했을 때 — «전» 픽셀을 그 타일만 떠 둔다(판 전체 복사 7MB 를 안 만든다) */
+  beforeWrite?: (dirty: { x: number; y: number; w: number; h: number }) => void;
 }
 
 export interface FillResult {
@@ -73,18 +75,26 @@ export function floodFill(
     return { changed: false, dirty: null };
   }
 
-  const matches = (i: number): boolean => {
-    if (barrier && barrier[i]) return false;
+  /* 저사양 렉(2026-12-25 웨일북 실측 최대 422ms): 화소마다 채널 넷을 읽어 견주던 것을, 대부분인 «시드와 똑같은 색»은
+   * 32비트 한 번으로 끝낸다. 채우는 순서·결과는 그대로다(🔒 tests/unit/fill-equivalence.test.ts) */
+  const px32 = new Uint32Array(pixels.buffer, pixels.byteOffset, width * height);
+  const seed32 = px32[seedIdx];
+  const [s0, s1, s2, s3] = seed;
+  // 0 = 아직 · 1 = 채움. 벽은 처음부터 «막힘»(2)으로 넣어 한 배열만 본다
+  const filled = new Uint8Array(width * height);
+  if (barrier) for (let i = 0; i < filled.length; i++) if (barrier[i]) filled[i] = 2;
+  const open = (i: number): boolean => {
+    if (filled[i]) return false;
+    if (px32[i] === seed32) return true;
     const p = i * 4;
     return (
-      Math.abs(pixels[p] - seed[0]) <= tolerance &&
-      Math.abs(pixels[p + 1] - seed[1]) <= tolerance &&
-      Math.abs(pixels[p + 2] - seed[2]) <= tolerance &&
-      Math.abs(pixels[p + 3] - seed[3]) <= tolerance
+      Math.abs(pixels[p] - s0) <= tolerance &&
+      Math.abs(pixels[p + 1] - s1) <= tolerance &&
+      Math.abs(pixels[p + 2] - s2) <= tolerance &&
+      Math.abs(pixels[p + 3] - s3) <= tolerance
     );
   };
 
-  const filled = new Uint8Array(width * height);
   const stack: number[] = [seedIdx];
   let minX = sx,
     maxX = sx,
@@ -94,84 +104,66 @@ export function floodFill(
   // scanline: 스택에서 하나 꺼내 좌우로 확장하며 한 줄을 채우고, 위/아래 줄의 새 구간 시작점만 push
   while (stack.length) {
     const idx = stack.pop() as number;
-    if (filled[idx] || !matches(idx)) continue;
-    const y = Math.floor(idx / width);
-    let x = idx % width;
+    if (!open(idx)) continue;
+    const y = (idx / width) | 0;
+    const row = y * width;
+    const end = row + width;
+    let i = idx;
+    while (i > row && open(i - 1)) i--;
+    if (i - row < minX) minX = i - row;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
 
-    // 왼쪽 끝까지
-    while (x > 0 && !filled[y * width + x - 1] && matches(y * width + x - 1)) x--;
-
+    const hasUp = y > 0;
+    const hasDown = y < height - 1;
     let spanUp = false;
     let spanDown = false;
-    while (x < width) {
-      const i = y * width + x;
-      if (filled[i] || !matches(i)) break;
+    for (; i < end && open(i); i++) {
       filled[i] = 1;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-
-      if (y > 0) {
-        const up = i - width;
-        const m = !filled[up] && matches(up);
-        if (m && !spanUp) {
-          stack.push(up);
-          spanUp = true;
-        } else if (!m) {
-          spanUp = false;
-        }
+      if (hasUp) {
+        const m = open(i - width);
+        if (m && !spanUp) stack.push(i - width);
+        spanUp = m;
       }
-      if (y < height - 1) {
-        const down = i + width;
-        const m = !filled[down] && matches(down);
-        if (m && !spanDown) {
-          stack.push(down);
-          spanDown = true;
-        } else if (!m) {
-          spanDown = false;
-        }
+      if (hasDown) {
+        const m = open(i + width);
+        if (m && !spanDown) stack.push(i + width);
+        spanDown = m;
       }
-      x++;
     }
+    if (i - 1 - row > maxX) maxX = i - 1 - row;
   }
 
   // AA 경계 틈 메우기: 채운 영역을 1px 팽창(벽 제외)
   const grown: number[] = [];
-  for (let y = minY === 0 ? 0 : minY - 1; y <= Math.min(height - 1, maxY + 1); y++) {
-    for (let x = minX === 0 ? 0 : minX - 1; x <= Math.min(width - 1, maxX + 1); x++) {
-      const i = y * width + x;
-      if (filled[i] || (barrier && barrier[i])) continue;
-      const near =
-        (x > 0 && filled[i - 1]) ||
-        (x < width - 1 && filled[i + 1]) ||
-        (y > 0 && filled[i - width]) ||
-        (y < height - 1 && filled[i + width]);
-      if (near) grown.push(i);
+  const gy0 = Math.max(0, minY - 1), gy1 = Math.min(height - 1, maxY + 1);
+  const gx0 = Math.max(0, minX - 1), gx1 = Math.min(width - 1, maxX + 1);
+  for (let y = gy0; y <= gy1; y++) {
+    for (let x = gx0, i = y * width + gx0; x <= gx1; x++, i++) {
+      if (filled[i]) continue;
+      if (
+        (x > 0 && filled[i - 1] === 1) ||
+        (x < width - 1 && filled[i + 1] === 1) ||
+        (y > 0 && filled[i - width] === 1) ||
+        (y < height - 1 && filled[i + width] === 1)
+      ) {
+        grown.push(i);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
     }
   }
-  for (const i of grown) {
-    filled[i] = 1;
-    const x = i % width;
-    const y = Math.floor(i / width);
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
+  for (const i of grown) filled[i] = 1;
 
-  let changed = false;
-  for (let i = 0; i < filled.length; i++) {
-    if (!filled[i]) continue;
-    const p = i * 4;
-    pixels[p] = color.r;
-    pixels[p + 1] = color.g;
-    pixels[p + 2] = color.b;
-    pixels[p + 3] = 255;
-    changed = true;
+  const dirty = { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  opts.beforeWrite?.(dirty);
+  const one = new Uint8ClampedArray([color.r, color.g, color.b, 255]);
+  const paint = new Uint32Array(one.buffer)[0];
+  for (let y = minY; y <= maxY; y++) {
+    const e = y * width + maxX;
+    for (let i = y * width + minX; i <= e; i++) if (filled[i] === 1) px32[i] = paint;
   }
-
-  return changed
-    ? { changed, dirty: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } }
-    : { changed: false, dirty: null };
+  return { changed: true, dirty };
 }

@@ -22,7 +22,7 @@ import { History } from "./core/History";
 import { StrokeRecorder } from "./core/StrokeRecorder";
 import { AutoSave, type SavedState } from "./core/AutoSave";
 import { smearSegment } from "./tools/SmudgeTool";
-import { drawPaperRelief, drawPaperTint, onPaperReliefLoad, type PaperKind, type PxRect } from "./core/paper";
+import { drawPaperRelief, drawPaperTint, onPaperReliefLoad, workCanvas, type PaperKind, type PxRect } from "./core/paper";
 
 /** 캔버스 요철 soft-light 세기(0~1) — 아트봉봉 화면과 나란히 보고 맞춘 값(2026-10-08) */
 const PAPER_RELIEF_STRENGTH = 0.6; // 아트봉봉 화면과 같은 배율로 나란히 맞춘 값(2026-10-08)
@@ -553,7 +553,8 @@ export class ArtEngine {
     // 다른 브러시는 endStroke 합성 직전까지 레이어가 안 변하므로 그때 캡처
     // (스트로크 시작 시 7MB getImageData 동기 readback 히치 제거).
     // 지우개(destination-out)는 레이어를 직접 지운다 → 닿는 타일만 copy-on-write로 보존
-    this.cow = this.brush.cfg.composite === "destination-out" ? new Map() : null;
+    // GPU 백엔드는 지우개도 획 버퍼에 모아 끝에서 한 번 지운다 → 미리 읽어 둘 필요가 없다(2026-12-25: 획 중 GPU 읽기 57ms 멈칫)
+    this.cow = this.brush.cfg.composite === "destination-out" && !this.cm.usingWebGL2 ? new Map() : null;
 
     this.cm.backend.beginStroke(this.brushContext());
     const dabs = this.brush.begin(this.curPoints[0], this.settings);
@@ -957,18 +958,6 @@ export class ArtEngine {
       if (!n || as < n * 255 * 0.12) return null;
       return { r: rs / as, g: gs / as, b: bs / as };
     };
-  }
-
-  /** 라이브 프리뷰용 스크래치 캔버스(지연 생성, 스트로크 중에만 사용) */
-  private scratch: CanvasRenderingContext2D | null = null;
-  private previewScratchCtx(): CanvasRenderingContext2D {
-    if (!this.scratch) {
-      const c = document.createElement("canvas");
-      c.width = this.width;
-      c.height = this.height;
-      this.scratch = c.getContext("2d")!;
-    }
-    return this.scratch;
   }
 
   /** 크기 하한 + 대칭 복제 — 확정 dab·표시 전용 꼬리 공용 */
@@ -1405,7 +1394,7 @@ export class ArtEngine {
     const item: TextItem = { value: text, family, outline: outline ?? null };
     const size = Math.round(this.height * 0.14);
     await ensureFontReady(item, size);
-    const ctx = this.previewScratchCtx();
+    const ctx = workCanvas("text", 1, 1, this.width, this.height);
     const aspect = textAspect(ctx, item, size);
     // 캔버스보다 넓으면(긴 문장) 폭에 맞춰 줄인다
     const maxSize = Math.min(this.height * 0.6, (this.width * 0.92) / Math.max(aspect, 0.01));
@@ -1678,27 +1667,30 @@ export class ArtEngine {
   private doFill(p: StrokePoint): void {
     const layer = this.layers.active;
     const img = layer.ctx.getImageData(0, 0, this.width, this.height);
-    let barrier: Uint8Array | null = null;
     const lineart = this.layers.lineart;
     // 도안이 있으면 모드와 무관하게 선을 벽으로 — 색칠 도안을 열고 스케치/유화 탭으로
     // 전환해도 페인트통이 선을 넘으면 안 된다(mode==="coloring" 조건이던 실측 버그)
-    if (lineart) {
+    // 벽은 도안이 바뀔 때만 다시 만든다 — 칠할 때마다 도안 전체를 읽으면 웨일북에서 수십~수백 ms(2026-12-25)
+    if (lineart && !this.lineartBarrier) {
       const la = lineart.ctx.getImageData(0, 0, this.width, this.height);
-      barrier = buildBarrierFromLineart(la.data, this.width, this.height);
+      this.lineartBarrier = buildBarrierFromLineart(la.data, this.width, this.height);
     }
-    // before 스냅샷(전체 → 타일)
-    const beforeFull = new Uint8ClampedArray(img.data);
+    const barrier = lineart ? this.lineartBarrier : null;
+    let tiles: TileRect[] = [];
+    let before: Uint8ClampedArray[] = [];
     const res = floodFill(img.data, this.width, this.height, p.x, p.y, this.settings.color, {
       tolerance: 32,
       barrier,
+      beforeWrite: (d) => {
+        tiles = tilesForRect(d.x, d.y, d.w, d.h, this.width, this.height);
+        before = copyTiles(img.data, this.width, tiles);
+      },
     });
     if (!res.changed || !res.dirty) return; // 픽셀 무변경 — 제안 그룹도 건드리지 않는다
     this.resetSuggest(); // fill이 히스토리에 push되기 전 — 그룹 불변식 유지
-    layer.ctx.putImageData(img, 0, 0);
+    layer.ctx.putImageData(img, 0, 0, res.dirty.x, res.dirty.y, res.dirty.w, res.dirty.h);
 
-    const tiles = tilesForRect(res.dirty.x, res.dirty.y, res.dirty.w, res.dirty.h, this.width, this.height);
     const after = copyTiles(img.data, this.width, tiles);
-    const before = copyTiles(beforeFull, this.width, tiles);
     this.pushTileCommand(layer, tiles, before, after);
     this.emit("colorUsed", { color: this.settings.color });
     this.recorder.record({
@@ -1890,7 +1882,10 @@ export class ArtEngine {
     this.requestComposite();
     this.scheduleAutoSave();
   }
+  /** 페인트통이 쓰는 도안 벽 — 도안 픽셀이 바뀌면 버린다(도안을 쓰는 곳은 모두 restyleLineart 를 거친다) */
+  private lineartBarrier: Uint8Array | null = null;
   private restyleLineart(): void {
+    this.lineartBarrier = null;
     const la = this.layers.lineart;
     if (!la) return;
     const wgt = la.lineWeight ?? 0, dk = la.lineDark ?? 1;
@@ -2206,19 +2201,16 @@ export class ArtEngine {
         c.drawImage(layer.canvas, 0, 0);
         return;
       }
-      const s = this.previewScratchCtx();
-      if (region) {
-        // 바뀐 곳만 새로 — 밖의 미리보기 버퍼는 화면 클립 밖이라 안 쓰인다
-        const { x, y, w, h } = region;
-        s.clearRect(x, y, w, h);
-        s.drawImage(layer.canvas, x, y, w, h, x, y, w, h);
-        this.cm.backend.presentStroke(s, region);
-      } else {
-        s.clearRect(0, 0, this.width, this.height);
-        s.drawImage(layer.canvas, 0, 0);
-        this.cm.backend.presentStroke(s);
-      }
-      c.drawImage(s.canvas, 0, 0);
+      // 바뀐 곳만 작은 작업판에 새로 — 밖은 화면 클립 밖이라 안 쓰인다(통째 프레임이면 판 전체)
+      const { x, y, w, h } = region ?? { x: 0, y: 0, w: this.width, h: this.height };
+      if (w <= 0 || h <= 0) return;
+      const s = workCanvas("preview", w, h, this.width, this.height);
+      s.setTransform(1, 0, 0, 1, 0, 0);
+      s.clearRect(0, 0, w, h);
+      s.drawImage(layer.canvas, x, y, w, h, 0, 0, w, h);
+      s.setTransform(1, 0, 0, 1, -x, -y);
+      this.cm.backend.presentStroke(s, { x, y, w, h }, { x, y });
+      c.drawImage(s.canvas, 0, 0, w, h, x, y, w, h);
     });
     // 흰 종이는 맨 뒤(destination-over), 종이 결은 맨 위 multiply(표시 전용, 내보내기 미포함).
     // 결을 위에 곱해야 ① 도안(불투명 흰 배경)이 결을 덮지 않고 ② 물감 위로도

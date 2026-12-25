@@ -324,12 +324,14 @@ export function applyPaperGrain(
   strength: number,
   kind: PaperKind = "linen",
   rect?: PxRect,
+  /** ctx 의 (0,0) 이 판의 어디인가 — 결 무늬를 판에 고정한다(rect 는 판 좌표) */
+  origin = { x: 0, y: 0 },
 ): void {
   const pat = ctx.createPattern(paperGrainTile(kind), "repeat");
   if (!pat) return;
   const r = rect ?? { x: 0, y: 0, w: width, h: height };
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, -origin.x, -origin.y);
   ctx.globalCompositeOperation = "destination-out";
   ctx.globalAlpha = Math.min(1, strength);
   ctx.fillStyle = pat;
@@ -350,12 +352,13 @@ export function applyPaperGrainLift(
   kind: PaperKind,
   dk: number,
   rect?: PxRect,
+  origin = { x: 0, y: 0 },
 ): void {
   const pat = ctx.createPattern(paperGrainTile(kind), "repeat");
   if (!pat) return;
   const r = rect ?? { x: 0, y: 0, w: width, h: height };
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, -origin.x, -origin.y);
   ctx.globalCompositeOperation = "source-atop"; // 획 실루엣 안에서만 백화
   ctx.globalAlpha = Math.min(1, strength * 0.42 * (dk > 0.6 ? 0.4 : 1));
   ctx.fillStyle = pat;
@@ -472,28 +475,31 @@ export function drawPaperTint(
   ctx.fillRect(0, 0, width, height);
 }
 
-/* wet edge 작업용 스크래치 캔버스(스트로크마다 재할당 방지).
+/* 작업용 스크래치 캔버스(스트로크마다 재할당 방지).
  * ⚠️ 모듈 싱글턴 — "페이지당 활성 엔진 1개" 가정(CanvasStage 단일 마운트).
- * 멀티 캔버스 동시 렌더가 생기면 백엔드 인스턴스 필드로 옮길 것. */
-let wetTmp: CanvasRenderingContext2D | null = null;
-let wetBand: CanvasRenderingContext2D | null = null;
-let glzSnap: CanvasRenderingContext2D | null = null;
-let glzFloor: CanvasRenderingContext2D | null = null;
-let glzFlat: CanvasRenderingContext2D | null = null;
-let glzWork: CanvasRenderingContext2D | null = null;
+ * 멀티 캔버스 동시 렌더가 생기면 백엔드 인스턴스 필드로 옮길 것.
+ *
+ * 크기 두 가지(2026-12-25 저사양 렉): 다룰 영역이 WORK 안이면 WORK×WORK 작은 판, 넘치면 판 전체 크기.
+ * 크롬 캔버스는 «다른 캔버스로 그려 넣은 뒤 다시 고치면» 통째로 복사본을 뜬다(copy-on-write) — 작업판이 그림판
+ * 크기면 한 프레임에 1.7M 화소 복사가 겹겹이 일어났다. 영역의 왼쪽 위를 작업판 (0,0)에 놓고 쓴다(정수 이동 = 화소 동일). */
+export const WORK = 512;
+const pool = new Map<string, CanvasRenderingContext2D>();
 
-function scratch(
-  ref: CanvasRenderingContext2D | null,
-  width: number,
-  height: number,
-): CanvasRenderingContext2D {
-  if (!ref || ref.canvas.width !== width || ref.canvas.height !== height) {
-    const c = document.createElement("canvas");
-    c.width = width;
-    c.height = height;
-    ref = c.getContext("2d")!;
+/** 이름 붙은 작업판 — 영역 w×h 가 들어가는 가장 작은 것(내용은 지난 것이 남아 있다: 쓰는 쪽이 지운다) */
+export function workCanvas(name: string, w: number, h: number, width: number, height: number): CanvasRenderingContext2D {
+  const small = w <= WORK && h <= WORK;
+  const cw = small ? WORK : width;
+  const ch = small ? WORK : height;
+  const key = `${name}:${small ? "s" : "f"}`;
+  let c = pool.get(key);
+  if (!c || c.canvas.width !== cw || c.canvas.height !== ch) {
+    const cv = document.createElement("canvas");
+    cv.width = cw;
+    cv.height = ch;
+    c = cv.getContext("2d")!;
+    pool.set(key, c);
   }
-  return ref;
+  return c;
 }
 
 /**
@@ -511,52 +517,62 @@ export function applyWetEdge(
   height: number,
   strength: number,
   kind: PaperKind = "cotton",
+  /** ctx 안에서 획이 있는 곳(번짐 반경 WET_REACH 여유 포함) — 없으면 통째 */
+  rect?: PxRect,
+  /** ctx 의 (0,0) 이 판의 어디인가 — 종이 결 무늬의 위상을 판에 고정한다 */
+  ox = 0,
+  oy = 0,
 ): void {
-  wetTmp = scratch(wetTmp, width, height);
-  wetBand = scratch(wetBand, width, height);
+  const { x, y, w, h } = rect ?? { x: 0, y: 0, w: width, h: height };
+  if (w <= 0 || h <= 0) return;
+  const tmp = workCanvas("tmp", w, h, width, height);
+  const band = workCanvas("band", w, h, width, height);
+  const put = (c: CanvasRenderingContext2D, img: HTMLCanvasElement) => c.drawImage(img, 0, 0, w, h, 0, 0, w, h);
 
   // 경화 스트로크(색 유지, 알파만 1로 수렴)
-  wetBand.clearRect(0, 0, width, height);
-  wetBand.drawImage(ctx.canvas, 0, 0);
-  wetBand.drawImage(ctx.canvas, 0, 0);
-  wetBand.drawImage(ctx.canvas, 0, 0);
-  wetBand.drawImage(ctx.canvas, 0, 0);
+  band.clearRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) band.drawImage(ctx.canvas, x, y, w, h, 0, 0, w, h);
 
-  wetTmp.clearRect(0, 0, width, height);
-  wetTmp.filter = "blur(7px)";
-  wetTmp.drawImage(wetBand.canvas, 0, 0);
-  wetTmp.filter = "none";
+  tmp.clearRect(0, 0, w, h);
+  tmp.filter = "blur(7px)";
+  put(tmp, band.canvas);
+  tmp.filter = "none";
 
-  wetBand.globalCompositeOperation = "destination-out";
-  wetBand.drawImage(wetTmp.canvas, 0, 0);
-  wetBand.globalCompositeOperation = "source-over";
+  band.globalCompositeOperation = "destination-out";
+  put(band, tmp.canvas);
+  band.globalCompositeOperation = "source-over";
 
   ctx.save();
   ctx.globalCompositeOperation = "source-atop"; // 실루엣 밖으로 번지지 않게
   // ① 은은한 균일 링(베이스) — 링을 전부 균일하게 진하게 하면 "외곽선"으로 읽힌다
   //    (2026-07-10 codex 교차진단): 실제 수채는 안료가 몰리는 곳이 군데군데다.
   ctx.globalAlpha = Math.min(1, strength) * 0.55;
-  ctx.drawImage(wetBand.canvas, 0, 0);
+  ctx.drawImage(band.canvas, 0, 0, w, h, x, y, w, h);
   // ② 종이 결 노이즈로 변조한 링 — 캔버스 고정 패턴이라 결정론(같은 자리는 항상 같은 몰림)
-  wetTmp.clearRect(0, 0, width, height);
-  wetTmp.drawImage(wetBand.canvas, 0, 0);
-  wetTmp.globalCompositeOperation = "destination-in";
-  wetTmp.save();
-  wetTmp.setTransform(1, 0, 0, 1, 0, 0);
-  wetTmp.scale(6, 6); // 결 특징 ~6px → 36px 덩어리로 확대(링을 따라 몰림/빠짐 반복)
-  const pat = wetTmp.createPattern(paperGrainTile(kind), "repeat");
+  tmp.save();
+  tmp.beginPath();
+  tmp.rect(0, 0, w, h);
+  tmp.clip();
+  tmp.clearRect(0, 0, w, h);
+  put(tmp, band.canvas);
+  tmp.globalCompositeOperation = "destination-in";
+  const pat = tmp.createPattern(paperGrainTile(kind), "repeat");
   if (pat) {
-    wetTmp.fillStyle = pat;
-    wetTmp.fillRect(0, 0, Math.ceil(width / 6), Math.ceil(height / 6));
+    // 결 특징 ~6px → 36px 덩어리로 확대(링을 따라 몰림/빠짐 반복). 무늬 원점 = 판의 (0,0)
+    tmp.translate(-(x + ox), -(y + oy));
+    tmp.scale(6, 6);
+    tmp.fillStyle = pat;
+    tmp.fillRect((x + ox) / 6, (y + oy) / 6, w / 6, h / 6);
   }
-  wetTmp.restore();
-  wetTmp.globalCompositeOperation = "source-over";
+  tmp.restore();
   ctx.globalAlpha = Math.min(1, strength);
-  ctx.drawImage(wetTmp.canvas, 0, 0);
-  ctx.drawImage(wetTmp.canvas, 0, 0);
+  ctx.drawImage(tmp.canvas, 0, 0, w, h, x, y, w, h);
+  ctx.drawImage(tmp.canvas, 0, 0, w, h, x, y, w, h);
   ctx.restore();
 }
 
+/** 수채 가장자리 몰림이 닿는 거리(px) — blur(7px) 커널 3σ */
+export const WET_REACH = 22;
 
 /**
  * 유화 임파스토 릴리프: 물감이 도톰하게 올라온 입체감(2026-07-10, 유화 전문가 관점
@@ -575,26 +591,28 @@ export function applyImpastoRelief(
   shadow = 1,
   rect?: PxRect,
 ): void {
-  const soft = (wetTmp = scratch(wetTmp, width, height));
-  const bandCtx = (wetBand = scratch(wetBand, width, height));
   // 영역 지정 = 그 안만 다시 칠한다(라이브 프리뷰 — 매 프레임 캔버스 전체는 저사양에서 프레임당 100ms+,
   // 2026-10-08 실측). 릴리프는 둘레 IMPASTO_REACH px 의 알파만 보므로 그만큼 넓혀 읽는다.
   const R = rect ?? { x: 0, y: 0, w: width, h: height };
   const S = rect ? growRect(R, IMPASTO_REACH, width, height) : R;
+  if (R.w <= 0 || R.h <= 0) return;
+  // 작업판의 (0,0) = S 의 왼쪽 위
+  const soft = workCanvas("tmp", S.w, S.h, width, height);
+  const bandCtx = workCanvas("band", S.w, S.h, width, height);
   const sub = (c: CanvasRenderingContext2D, src: CanvasImageSource, dx = 0, dy = 0) =>
-    c.drawImage(src, S.x, S.y, S.w, S.h, S.x + dx, S.y + dy, S.w, S.h);
+    c.drawImage(src, 0, 0, S.w, S.h, dx, dy, S.w, S.h);
   bandCtx.save();
   soft.save();
   for (const c of [bandCtx, soft]) {
     c.beginPath();
-    c.rect(S.x, S.y, S.w, S.h);
+    c.rect(0, 0, S.w, S.h);
     c.clip(); // source-in 같은 «바깥도 지우는» 합성이 캔버스 전체를 돌지 않게
   }
 
   // 부드러운 경화 실루엣 — blur가 릴리프 램프의 폭(부드러움)을 만든다
-  bandCtx.clearRect(S.x, S.y, S.w, S.h);
-  for (let i = 0; i < 4; i++) sub(bandCtx, ctx.canvas);
-  soft.clearRect(S.x, S.y, S.w, S.h);
+  bandCtx.clearRect(0, 0, S.w, S.h);
+  for (let i = 0; i < 4; i++) bandCtx.drawImage(ctx.canvas, S.x, S.y, S.w, S.h, 0, 0, S.w, S.h);
+  soft.clearRect(0, 0, S.w, S.h);
   soft.filter = "blur(2px)";
   sub(soft, bandCtx.canvas);
   soft.filter = "none";
@@ -603,18 +621,18 @@ export function applyImpastoRelief(
   // «올라앉은» 단차가 더 보이게(2026-10-08 사용자 «중첩되는 느낌 유화 물감 조금 더 살려줘»)
   const d = 3.2;
   const band = (dx: number, dy: number, color: string, alpha: number) => {
-    bandCtx.clearRect(S.x, S.y, S.w, S.h);
+    bandCtx.clearRect(0, 0, S.w, S.h);
     sub(bandCtx, soft.canvas);
     bandCtx.globalCompositeOperation = "destination-out";
     sub(bandCtx, soft.canvas, dx, dy);
     bandCtx.globalCompositeOperation = "source-in"; // 밴드 알파 유지, 색만 교체
     bandCtx.fillStyle = color;
-    bandCtx.fillRect(S.x, S.y, S.w, S.h);
+    bandCtx.fillRect(0, 0, S.w, S.h);
     bandCtx.globalCompositeOperation = "source-over";
     ctx.save();
     ctx.globalCompositeOperation = "source-atop";
     ctx.globalAlpha = Math.min(1, strength * alpha);
-    ctx.drawImage(bandCtx.canvas, R.x, R.y, R.w, R.h, R.x, R.y, R.w, R.h);
+    ctx.drawImage(bandCtx.canvas, R.x - S.x, R.y - S.y, R.w, R.h, R.x, R.y, R.w, R.h);
     ctx.restore();
   };
   // shift(+d,+d)와의 차분 = 좌상단 림, shift(−d,−d)와의 차분 = 우하단 림.
@@ -670,24 +688,30 @@ export function compositeGlaze(
   height: number,
   /** 바뀐 곳만(판 좌표) — 모든 단계가 화소마다 따로라 그 밖은 결과가 같다(2026-11-17 저사양 렉: 프레임마다 판 전체 17번) */
   region?: PxRect,
+  /** src·target 의 (0,0) 이 판의 어디인가 — 작은 작업판을 넘길 때 */
+  from: { x: number; y: number } = { x: 0, y: 0 },
+  to: { x: number; y: number } = { x: 0, y: 0 },
 ): void {
   const R = region ?? { x: 0, y: 0, w: width, h: height };
-  const di = (c: CanvasRenderingContext2D, img: CanvasImageSource) => c.drawImage(img, R.x, R.y, R.w, R.h, R.x, R.y, R.w, R.h);
-  const fr = (c: CanvasRenderingContext2D) => c.fillRect(R.x, R.y, R.w, R.h);
-  glzSnap = scratch(glzSnap, width, height); // flatDst: 기존 over 백지
-  glzFlat = scratch(glzFlat, width, height); // flatSrc: 획 over 백지(얇은 가장자리 = 옅은 물감)
-  glzFloor = scratch(glzFloor, width, height); // 포화 바닥
-  glzWork = scratch(glzWork, width, height); // 결과 작업 버퍼
+  if (R.w <= 0 || R.h <= 0) return;
+  // 작업판끼리는 늘 (0,0) 기준
+  const di = (c: CanvasRenderingContext2D, img: CanvasImageSource) => c.drawImage(img, 0, 0, R.w, R.h, 0, 0, R.w, R.h);
+  const stroke = (c: CanvasRenderingContext2D) => c.drawImage(src, R.x - from.x, R.y - from.y, R.w, R.h, 0, 0, R.w, R.h);
+  const fr = (c: CanvasRenderingContext2D) => c.fillRect(0, 0, R.w, R.h);
+  const glzSnap = workCanvas("tmp", R.w, R.h, width, height); // flatDst: 기존 over 백지
+  const glzFlat = workCanvas("band", R.w, R.h, width, height); // flatSrc: 획 over 백지(얇은 가장자리 = 옅은 물감)
+  const glzFloor = workCanvas("floor", R.w, R.h, width, height); // 포화 바닥
+  const glzWork = workCanvas("work", R.w, R.h, width, height); // 결과 작업 버퍼
 
   // ① 플래튼 — 이후 모든 블렌드가 불투명 대 불투명이 된다
   glzSnap.globalCompositeOperation = "source-over";
   glzSnap.fillStyle = "#fff";
   fr(glzSnap);
-  di(glzSnap, target.canvas);
+  glzSnap.drawImage(target.canvas, R.x - to.x, R.y - to.y, R.w, R.h, 0, 0, R.w, R.h);
   glzFlat.globalCompositeOperation = "source-over";
   glzFlat.fillStyle = "#fff";
   fr(glzFlat);
-  di(glzFlat, src);
+  stroke(glzFlat);
 
   // ② 바닥 = max(획³, 획×0.6) — 획³: 옅은 워시가 3겹까지 점진 누적 후 포화
   // (획⁴는 p5가 81까지 떨어져 원본(166)보다 훨씬 어두워짐, 실측)
@@ -718,14 +742,14 @@ export function compositeGlaze(
   // 플래튼 결과 톤으로 치환(마스크 + source-atop). src 알파가 낮은 픽셀(기존 획의
   // 가장자리 스침)은 기존 색이 거의 유지돼 반복 겹침에도 백화·침식이 없다.
   glzWork.globalCompositeOperation = "destination-in";
-  di(glzWork, src);
+  stroke(glzWork);
   glzWork.globalCompositeOperation = "source-over";
 
   target.save();
   target.setTransform(1, 0, 0, 1, 0, 0);
   target.globalCompositeOperation = "source-over";
-  di(target, src);
+  target.drawImage(src, R.x - from.x, R.y - from.y, R.w, R.h, R.x - to.x, R.y - to.y, R.w, R.h);
   target.globalCompositeOperation = "source-atop";
-  di(target, glzWork.canvas);
+  target.drawImage(glzWork.canvas, 0, 0, R.w, R.h, R.x - to.x, R.y - to.y, R.w, R.h);
   target.restore();
 }
