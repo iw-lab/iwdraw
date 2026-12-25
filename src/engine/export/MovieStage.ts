@@ -4,7 +4,7 @@ import { blendToComposite } from "../core/backend";
 import type { Layer, LayerStack } from "../core/LayerStack";
 import { smearSegment } from "../tools/SmudgeTool";
 import { drawStampOnCtx, getStamp } from "../tools/StampTool";
-import { mirrorPoint } from "../tools/Symmetry";
+import { mirrorDab, mirrorPoint } from "../tools/Symmetry";
 import { drawTextOnCtx } from "../tools/TextInsert";
 import { mulberry32, type RecordedStroke, type StrokePoint } from "../types";
 import type { ReplayHandle } from "./TimelapseExporter";
@@ -77,6 +77,27 @@ export function createMovieStage(
     if (la) paint(la, la.view ?? la.canvas);
   };
 
+  /** 페인트통이 칸을 찾는 그림 — 엔진 doFill 처럼 도안 선만 빼고 «그때 보이던 층»을 모두 합친 것 */
+  const seenForFill = (): Uint8ClampedArray => {
+    const scratch = newCtx();
+    scratch.fillStyle = "#fff";
+    scratch.fillRect(0, 0, width, height);
+    for (const l of layers.list) {
+      const src = l.isLineart || !l.visible ? null : l.isBase ? (l.view ?? l.canvas) : drawn.get(l.id)?.canvas;
+      if (!src) continue;
+      scratch.globalAlpha = l.opacity;
+      scratch.globalCompositeOperation = blendToComposite(l.blend);
+      scratch.drawImage(src, 0, 0);
+    }
+    const known = new Set(layers.list.map((l) => l.id));
+    scratch.globalAlpha = 1;
+    scratch.globalCompositeOperation = "source-over";
+    for (const [id, c] of drawn) if (!known.has(id)) scratch.drawImage(c.canvas, 0, 0);
+    const px = scratch.getImageData(0, 0, width, height).data;
+    free(scratch.canvas);
+    return px;
+  };
+
   return {
     displayCanvas: display,
     clearCanvas: () => {
@@ -113,7 +134,7 @@ export function createMovieStage(
           barrier = la ? buildBarrierFromLineart(la.ctx.getImageData(0, 0, width, height).data, width, height) : null;
         }
         return barrier;
-      });
+      }, seenForFill);
       compose(false);
     },
     finish: () => {
@@ -143,6 +164,7 @@ function replayOne(
   stroke: RecordedStroke,
   progress: number,
   barrier: () => Uint8Array | null,
+  seen: () => Uint8ClampedArray,
 ): void {
   if (stroke.extra?.stamp) {
     // 뚝딱그림 스탬프: progress 100%에서 한 번에(스케치 획들 뒤에 "뿅" 등장)
@@ -184,9 +206,10 @@ function replayOne(
     if (progress < 1) return;
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const p = stroke.points[0];
-    floodFill(img.data, canvas.width, canvas.height, p.x, p.y, stroke.settings.color, {
+    floodFill(seen(), canvas.width, canvas.height, p.x, p.y, stroke.settings.color, {
       tolerance: 32,
       barrier: barrier(),
+      target: img.data,
     });
     ctx.putImageData(img, 0, 0);
     return;
@@ -239,9 +262,7 @@ function replayOne(
   // 데칼코마니 — 엔진(expandDabs)처럼 dab 을 대칭 자리마다 복제한다
   if (stroke.symmetry !== "none") {
     const axis = axisOf(stroke, canvas);
-    dabs = dabs.flatMap((d) =>
-      mirrorPoint({ x: d.x, y: d.y, pressure: 1, t: 0 }, stroke.symmetry, axis.x, axis.y).map((m) => ({ ...d, x: m.x, y: m.y })),
-    );
+    dabs = dabs.flatMap((d) => mirrorDab(d, stroke.symmetry, axis.x, axis.y));
   }
   // wash 브러시는 flow=1(진하기는 합성 시 1회)이라 재생 시 washOpacity를 반영해야 비슷한 농도
   const washK =

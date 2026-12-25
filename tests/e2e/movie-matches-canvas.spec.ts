@@ -142,6 +142,24 @@ test("지운 레이어의 획은 지운 순간 사라지고, 전체 지우기는
   await compare(page);
 });
 
+test("페인트통: 다른 층의 선 안쪽만 칠한 것이 무비에서도 안쪽만 칠해진다", async ({ page }) => {
+  await open(page);
+  await btn(page, "마커");
+  await btn(page, "색 5");
+  await size(page, 30);
+  await btn(page, "네모");
+  await drag(page, [0.3, 0.3], [0.6, 0.7]);
+  await page.getByRole("button", { name: /^레이어/ }).click();
+  await btn(page, "새 레이어");
+  await btn(page, "페인트통");
+  await btn(page, "색 14");
+  const r = (await page.getByLabel("그림 캔버스").boundingBox())!;
+  await page.mouse.click(r.x + r.width * 0.45, r.y + r.height * 0.5);
+  await page.waitForTimeout(400);
+  await btn(page, "마커");
+  await compare(page);
+});
+
 test("불러온 그림: 원본이 무비에 나온다", async ({ page }) => {
   await open(page);
   const png = await page.evaluate(() => {
