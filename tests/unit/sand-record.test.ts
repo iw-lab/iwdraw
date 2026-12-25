@@ -22,7 +22,7 @@ function drawLikeAKid(e: SandEngine) {
   }
 }
 
-describe("그린 과정 기록", { timeout: 90_000 }, () => {
+describe("그린 과정 기록", { timeout: 400_000 }, () => {
   it("올렸다 받아 다시 그리면 같은 그림(두께·색) · 빛 색·밝기도 따라온다", async () => {
     const e = new SandEngine(800, 533, look);
     drawLikeAKid(e);

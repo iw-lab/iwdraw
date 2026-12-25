@@ -48,7 +48,7 @@ export const SAND_MAX = 6;
 export const FILL_LEVEL = 1.5;
 /** 붓기 공식 판 — 2: 움직인 거리만큼도 흘린다(한 번 그으면 진한 선). 옛 기록(pv 없음 = 1)은 옛 공식으로 다시 그려
  * 오늘 그린 그림의 무비가 바뀌지 않는다(결정성 불변식) */
-export const POUR_V = 4;
+export const POUR_V = 5;
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -396,7 +396,8 @@ export class SandSim {
   }
 
   private fingerStamp(cx: number, cy: number, ux: number, uy: number): void {
-    const R = Math.max(1.2, this.size * 0.5);
+    // 5판: 가장 가는 손가락(굵기 3)은 폭이 칸 하나 반이라 둑으로 민 모래가 도로 덮어 점선처럼 끊겼다(이어진 비율 80%) — 굵기 4 바로 아래까지만 올린다
+    const R = Math.max(this.pv >= 5 ? 1.9 : 1.2, this.size * 0.5);
     const Rc = Math.ceil(R + 1);
     const H = this.H;
     const w = this.w;
