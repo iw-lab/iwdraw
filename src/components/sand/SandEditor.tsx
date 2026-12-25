@@ -11,7 +11,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { SandEngine, isSandSaved } from "@/sand/SandEngine";
 import { BRIGHT_MAX, BRIGHT_MIN, LIGHTS, SANDS, clampBright, lookOf } from "@/sand/SandRender";
-import type { SandTool } from "@/sand/SandSim";
+import type { SandOp, SandTool } from "@/sand/SandSim";
 import { SandAudio } from "@/sand/sandAudio";
 import { encodeRecord } from "@/sand/sandRecord";
 import { startPerfBeacon } from "@/lib/perf-beacon";
@@ -21,6 +21,7 @@ import { Icon, type IconName } from "@/components/canvas/icons";
 import { TitleAsk, Toast } from "@/components/canvas/SaveUi";
 import { ArtonLogo } from "@/components/arton-logo";
 import { genDraftId } from "@/lib/draft-id";
+import { DraftLineage } from "@/lib/draft-lineage";
 
 const SandMovie = dynamic(() => import("./SandMovie").then((m) => m.SandMovie), { ssr: false });
 
@@ -63,6 +64,12 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
   const engineRef = useRef<SandEngine | null>(null);
   const audioRef = useRef<SandAudio | null>(null);
   const draftRef = useRef<string>("");
+  // [모두 쓸기]·[모래 쏟기]로 판을 새로 깔고 그리면 새 작품, 되돌리면 앞 작품(lib/draft-lineage)
+  const lineageRef = useRef<DraftLineage<SandOp> | null>(null);
+  const lineage = (lineageRef.current ??= new DraftLineage<SandOp>(""));
+  const startDraft = (id: string) => {
+    draftRef.current = lineage.reset(id);
+  };
   const [ready, setReady] = useState(false);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [pref, setPref] = useState<SandPref>(() => ({ light: "warm", sand: "dark", sound: true }));
@@ -155,6 +162,7 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
       if (Date.now() - lastSaveAt >= 10_000) flushSave();
     }, 1000);
     const off = eng.on(() => {
+      draftRef.current = lineage.sync((op) => eng.opState(op));
       setHist({ undo: eng.canUndo, redo: eng.canRedo, empty: eng.empty });
       // 3초 쉬면 저장 · 계속 그려도 10초마다는 저장(웨일북 통째 유실 교훈)
       const now = Date.now();
@@ -177,10 +185,10 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
         ok = false; // 손상본 — 빈 판으로
       }
       if (ok && saved) {
-        draftRef.current = typeof saved.draftId === "string" && saved.draftId.length > 0 && saved.draftId.length <= 64 ? saved.draftId : genDraftId();
+        startDraft(typeof saved.draftId === "string" && saved.draftId.length > 0 && saved.draftId.length <= 64 ? saved.draftId : genDraftId());
         savedVersion = eng.version;
       } else {
-        draftRef.current = genDraftId();
+        startDraft(genDraftId());
       }
       setHist({ undo: eng.canUndo, redo: eng.canRedo, empty: eng.empty });
       setReady(true);
@@ -253,18 +261,32 @@ export function SandEditor({ onSave, who, backHref = "/", galleryHref }: SandEdi
 
   const undo = () => engineRef.current?.undo();
   const redo = () => engineRef.current?.redo();
-  const fill = () => engineRef.current?.fill();
+  /** 판을 통째로 가는 일(쓸기·쏟기)을 하고, 방금 기록된 그 연산에 새 작품 표식을 단다 */
+  const replaceAll = (eng: SandEngine, run: () => void) => {
+    const before = eng.ops[eng.ops.length - 1];
+    run();
+    const op = eng.ops[eng.ops.length - 1];
+    if (!op || op === before) return; // 붓질 중이라 아무 일도 안 했다
+    draftRef.current = lineage.cleared(op);
+    setTitle("");
+  };
+  const fill = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (eng.empty) eng.fill(); // 빈 판에 처음 쏟는 것은 그리기의 시작일 뿐
+    else replaceAll(eng, () => eng.fill());
+  };
   const sweep = () => {
     const eng = engineRef.current;
     if (!eng || eng.empty) return;
-    eng.clear();
+    replaceAll(eng, () => eng.clear());
     flash("모래를 다 쓸었어요 — 되돌리기로 다시 살릴 수 있어요");
   };
   const newDrawing = () => {
     const eng = engineRef.current;
     if (!eng) return;
     eng.reset();
-    draftRef.current = genDraftId();
+    startDraft(genDraftId());
     setTitle("");
     flash("새 판을 깔았어요");
   };
