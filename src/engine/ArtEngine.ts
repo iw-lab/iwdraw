@@ -2449,7 +2449,6 @@ export class ArtEngine {
       if (fresh) layer.ctx.clearRect(0, 0, this.width, this.height);
       /*
        * 저장 당시 캔버스 크기 ≠ 지금 캔버스 크기일 수 있다 — 선따기는 원본 사진 비율로
-      if (!fresh) continue; // 겹쳐 그린 층의 보임·진하기는 그 층 것을 그대로
        * 캔버스를 잡는데, 새로 들어오면(도안 파라미터 없음) 기본 비율로 마운트된다.
        * 1:1로 그리면 큰 그림의 좌상단만 보여 "확대된 상태"가 된다(2026-07-14 사용자 실측).
        * → 비율 유지 축소(contain) + 중앙 정렬. 크기가 같으면 리샘플 없이 그대로.
@@ -2464,6 +2463,7 @@ export class ArtEngine {
         const dh = sh * k;
         layer.ctx.drawImage(img, (this.width - dw) / 2, (this.height - dh) / 2, dw, dh);
       }
+      if (!fresh) continue; // 겹쳐 그린 층의 보임·진하기는 그 층 것을 그대로
       this.layers.setVisible(layer.id, saved.visible);
       this.layers.setOpacity(layer.id, saved.opacity);
       this.layers.setBlend(layer.id, saved.blend as LayerInfo["blend"]);
@@ -2560,19 +2560,6 @@ export class ArtEngine {
 function initialDpr(): number {
   if (typeof window === "undefined") return 1;
   const nav = navigator as Navigator & { deviceMemory?: number };
-/** 그림이 하나도 없는가 — 전 화소를 본다(줄여 보면 아주 옅은 점 하나를 놓쳐 층을 버릴 수 있다) */
-function isBlankImage(src: CanvasImageSource & { width: number; height: number }): boolean {
-  const c = document.createElement("canvas");
-  c.width = src.width;
-  c.height = src.height;
-  const x = c.getContext("2d", { willReadFrequently: true });
-  if (!x || !c.width || !c.height) return false; // 모르면 «그림 있음» — 버리는 쪽으로 틀리지 않는다
-  x.drawImage(src, 0, 0);
-  const d = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
-  c.width = 0; // 큰 임시 캔버스는 바로 놓아준다(저사양 메모리)
-  return !d.some((v) => v !== 0);
-}
-const isBlankCanvas = (c: HTMLCanvasElement): boolean => isBlankImage(c);
   const lowEnd = (nav.deviceMemory ?? 8) <= 4 || (navigator.hardwareConcurrency ?? 8) <= 4;
   if (lowEnd) return 1;
   return Math.min(window.devicePixelRatio || 1, 2);
@@ -2587,6 +2574,19 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.src = src;
   });
 }
+/** 그림이 하나도 없는가 — 전 화소를 본다(줄여 보면 아주 옅은 점 하나를 놓쳐 층을 버릴 수 있다) */
+function isBlankImage(src: CanvasImageSource & { width: number; height: number }): boolean {
+  const c = document.createElement("canvas");
+  c.width = src.width;
+  c.height = src.height;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  if (!x || !c.width || !c.height) return false; // 모르면 «그림 있음» — 버리는 쪽으로 틀리지 않는다
+  x.drawImage(src, 0, 0);
+  const d = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
+  c.width = 0; // 큰 임시 캔버스는 바로 놓아준다(저사양 메모리)
+  return !d.some((v) => v !== 0);
+}
+const isBlankCanvas = (c: HTMLCanvasElement): boolean => isBlankImage(c);
 function blobToImage(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
