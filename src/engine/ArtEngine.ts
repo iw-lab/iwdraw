@@ -49,7 +49,7 @@ import {
   pendingHalf,
 } from "./tools/pendingStampMath";
 import { drawStampOnCtx, getStamp } from "./tools/StampTool";
-import { drawTextOnCtx, ensureFontReady, textAspect, type TextItem } from "./tools/TextInsert";
+import { drawTextOnCtx, ensureFontReady, textBox, type TextItem } from "./tools/TextInsert";
 import { recognizeSketch } from "./recognizer/SketchMatch";
 import type { StrokeContext } from "./core/backend";
 import { blendToComposite } from "./core/backend";
@@ -129,8 +129,9 @@ export class ArtEngine {
     stampId: string;
     /** kind==="text"일 때 넣을 글과 글꼴 */
     text?: TextItem;
-    /** 상자 가로/세로 비율 — 스탬프는 1, 글씨는 글자 폭에서 계산 */
+    /** 상자 폭·높이 = size × aspect · size × tall — 스탬프는 1, 글씨는 글자 폭·줄 수에서 계산 */
     aspect: number;
+    tall: number;
     cx: number;
     cy: number;
     size: number;
@@ -1383,6 +1384,7 @@ export class ArtEngine {
       kind: "stamp",
       stampId,
       aspect: 1,
+      tall: 1,
       cx: clamp(cx, 0, this.width),
       cy: clamp(cy, 0, this.height),
       size: clamp(size, ArtEngine.PENDING_MIN_SIZE, Math.min(this.width, this.height)),
@@ -1407,15 +1409,15 @@ export class ArtEngine {
     const size = Math.round(this.height * 0.14);
     await ensureFontReady(item, size);
     const ctx = workCanvas("text", 1, 1, this.width, this.height);
-    const aspect = textAspect(ctx, item, size);
-    // 캔버스보다 넓으면(긴 문장) 폭에 맞춰 줄인다
-    const maxSize = Math.min(this.height * 0.6, (this.width * 0.92) / Math.max(aspect, 0.01));
-    const fit = clamp(size, ArtEngine.PENDING_MIN_SIZE, Math.max(ArtEngine.PENDING_MIN_SIZE, maxSize));
+    const { w: aspect, h: tall } = textBox(ctx, item, size);
+    // 캔버스보다 넓거나 높으면(긴 문장·여러 줄) 종이 안에 다 들어오게 줄인다
+    const fit = Math.min(size, (this.width * 0.92) / aspect, (this.height * 0.92) / tall);
     this.pending = {
       kind: "text",
       stampId: "text",
       text: item,
       aspect,
+      tall,
       cx: this.width / 2,
       cy: this.height / 2,
       size: fit,
@@ -1456,19 +1458,18 @@ export class ArtEngine {
       pd.cx = m.cx;
       pd.cy = m.cy;
     } else {
-      // 글씨는 가로로 길다 — 세로 크기(size)를 키우되 가로 드래그도 비율로 환산해 반영
-      const maxSize =
-        pd.kind === "text"
-          ? Math.min(this.height, this.width / Math.max(pd.aspect, 0.01))
-          : Math.min(this.width, this.height);
+      // 상자(글씨는 가로로 길다)가 종이를 넘지 않는 데까지
+      const maxSize = Math.min(this.height / pd.tall, this.width / pd.aspect);
       pd.size = resizePending(
         pd.cx,
         pd.cy,
         p.x,
         p.y,
-        ArtEngine.PENDING_MIN_SIZE,
+        // 긴 글은 종이에 맞춘 크기가 이미 하한보다 작을 수 있다 — 하한이 상한을 넘지 않게
+        Math.min(ArtEngine.PENDING_MIN_SIZE, maxSize / 2),
         maxSize,
         pd.aspect,
+        pd.tall,
       );
     }
     this.requestComposite();
@@ -1497,6 +1498,7 @@ export class ArtEngine {
       this.height,
       12,
       pd.aspect,
+      pd.tall,
     );
     if (w <= 0 || h <= 0) {
       this.cancelPendingStamp();

@@ -4,6 +4,7 @@ import {
   movePending,
   resizePending,
   commitRegion,
+  pendingHalf,
 } from "@/engine/tools/pendingStampMath";
 
 /* 떠 있는 스탬프 변형 기하 — 이동/크기조절 히트테스트·좌표 계산(순수 함수). */
@@ -49,6 +50,22 @@ describe("resizePending — 중심 고정 크기조절", () => {
   it("최소/최대 클램프", () => {
     expect(resizePending(200, 200, 205, 205, 40, 800)).toBe(40); // 10*2=20 < 40
     expect(resizePending(200, 200, 900, 900, 40, 800)).toBe(800); // 상한
+  });
+});
+
+describe("글씨 상자 — 크기는 글자 높이, 상자는 줄 수만큼 높다", () => {
+  const text = { cx: 500, cy: 500, size: 100, aspect: 6, tall: 2.56 }; // 두 줄: 폭 600 · 높이 256
+  it("틀·손잡이는 글씨를 감싸는 상자의 모서리에 있다", () => {
+    expect(pendingHalf(text)).toEqual({ hw: 300, hh: 128 });
+    expect(hitPending(800, 628, text, 1, 24)).toBe("resize");
+    expect(hitPending(500, 620, text, 1, 24)).toBe("move"); // 둘째 줄을 잡아도 옮겨진다
+  });
+  it("모서리를 잡은 자리에서 크기가 튀지 않는다", () => {
+    expect(resizePending(500, 500, 800, 628, 40, 800, 6, 2.56)).toBeCloseTo(100);
+    expect(resizePending(500, 500, 950, 500, 40, 800, 6, 2.56)).toBeCloseTo(150);
+  });
+  it("되돌리기 영역이 글씨 상자 전체를 덮는다", () => {
+    expect(commitRegion(500, 500, 100, null, 1000, 1000, 12, 6, 2.56)).toEqual({ x: 188, y: 360, w: 624, h: 280 });
   });
 });
 

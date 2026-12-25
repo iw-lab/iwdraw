@@ -29,17 +29,29 @@ function setFont(ctx: CanvasRenderingContext2D, item: TextItem, size: number): v
   ctx.textBaseline = "middle";
 }
 
-/** 글자 상자 가로/세로 비율(w/h) — 떠 있는 배치의 히트박스·크기조절에 쓴다 */
-export function textAspect(
-  ctx: CanvasRenderingContext2D,
-  item: TextItem,
-  size: number,
-): number {
+/**
+ * 글씨 상자 — 글자 크기(size) 1 을 단위로 한 폭·높이. 떠 있는 배치의 틀·크기조절·되돌리기 영역이 모두 이 상자를 쓴다.
+ * ⚠️ size 는 «글자 하나의 높이»이지 상자 높이가 아니다. 예전엔 폭÷(줄 수×줄 간격)을 비율로 주고 size 를 상자
+ * 높이로 써서, 틀이 한 줄은 1.28배·두 줄은 2.56배 작았다 → 글씨가 틀 밖으로 나가고 되돌려도 끝이 남고
+ * 긴 글은 종이 밖으로 잘렸다(2026-12-25 실측: 두 줄 틀 275 / 글씨 697 · 되돌린 뒤 13,397px).
+ */
+export function textBox(ctx: CanvasRenderingContext2D, item: TextItem, size: number): { w: number; h: number } {
+  ctx.save();
   setFont(ctx, item, size);
   const ls = lines(item.value);
-  const w = Math.max(1, ...ls.map((l) => ctx.measureText(l).width));
-  const h = Math.max(1, ls.length * size * LINE_H);
-  return w / h;
+  const step = size * LINE_H;
+  let halfW = 0.5;
+  let halfH = (ls.length * step) / 2;
+  ls.forEach((l, i) => {
+    const m = ctx.measureText(l);
+    // 가운데 맞춤이라 좌우 중 더 튀어나온 쪽의 두 배가 폭이다(손글씨 글꼴은 획이 글자 폭 밖으로 나간다)
+    halfW = Math.max(halfW, m.width / 2, m.actualBoundingBoxLeft || 0, m.actualBoundingBoxRight || 0);
+    const y = (i - (ls.length - 1) / 2) * step;
+    halfH = Math.max(halfH, (m.actualBoundingBoxAscent || 0) - y, (m.actualBoundingBoxDescent || 0) + y);
+  });
+  ctx.restore();
+  const edge = item.outline && item.outline.ratio > 0 ? size * item.outline.ratio : 0;
+  return { w: (2 * (halfW + edge)) / size, h: (2 * (halfH + edge)) / size };
 }
 
 /** 프리뷰·커밋 공용 — 중심(cx,cy)에 글자 높이 size로 그린다 */

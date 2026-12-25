@@ -844,7 +844,7 @@ test("글씨: 글꼴 6종 모두 한글·영문이 저마다 다르게 나오고
     await page.getByRole("button", { name: "캔버스에 넣기" }).click();
     await page.getByRole("button", { name: "놓기 확인" }).waitFor({ timeout: 15_000 });
     if (f === "동글") {
-      const p = await page.evaluate(() => { const e = (window as any).__artonEngine, q = e.pending; return { x: q.cx / e.width, y: q.cy / e.height, w: (q.size * q.aspect) / 2 / e.width, h: q.size / 2 / e.height, size: q.size }; });
+      const p = await page.evaluate(() => { const e = (window as any).__artonEngine, q = e.pending; return { x: q.cx / e.width, y: q.cy / e.height, w: (q.size * q.aspect) / 2 / e.width, h: (q.size * (q.tall ?? 1)) / 2 / e.height, size: q.size }; });
       await drag(page, [[p.x + p.w, p.y + p.h], [p.x + p.w * 1.4, p.y + p.h * 1.4]]);
       const s = await page.evaluate(() => (window as any).__artonEngine.pending.size);
       console.log("TEXT-SIZE", p.size, s);
@@ -869,7 +869,7 @@ for (const [name, value] of [["한 줄", "봄날 Art"], ["두 줄", "우리 반\
     await page.getByRole("button", { name: "놓기 확인" }).waitFor({ timeout: 15_000 });
     await page.waitForTimeout(400);
     await page.getByLabel("그림 캔버스").screenshot({ path: `${SHOT}/text-frame-${name.replace(" ", "")}.png` });
-    const frame = await page.evaluate(() => { const q = (window as any).__artonEngine.pending; return { w: q.size * q.aspect, h: q.size }; });
+    const frame = await page.evaluate(() => { const q = (window as any).__artonEngine.pending; return { w: q.size * q.aspect, h: q.size * (q.tall ?? 1) }; });
     await page.getByRole("button", { name: "놓기 확인" }).click();
     await page.waitForTimeout(400);
     const ink = () => page.evaluate(() => { const l = (window as any).__artonEngine.getLayers().active; const W = l.canvas.width, H = l.canvas.height; const d = l.ctx.getImageData(0, 0, W, H).data; let n = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; for (let i = 0; i < W * H; i++) if (d[i * 4 + 3] > 20) { n++; const x = i % W, y = (i / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return { n, w: x1 - x0, h: y1 - y0 }; });
@@ -881,8 +881,32 @@ for (const [name, value] of [["한 줄", "봄날 Art"], ["두 줄", "우리 반\
     console.log("TEXT-UNDO", name, JSON.stringify({ frame, put, left: left.n }));
     expect.soft(left.n, "되돌린 뒤 남은 글씨 픽셀").toBe(0);
     expect.soft(put.w, "글씨 폭이 틀 폭 안").toBeLessThanOrEqual(frame.w * 1.05);
+    expect.soft(put.h, "글씨 높이가 틀 높이 안").toBeLessThanOrEqual(frame.h * 1.05);
   });
 }
+
+test("글씨: 긴 글·여러 줄도 종이 밖으로 안 잘린다 — 글꼴 6종 · 테두리 (07-14)", async ({ page }) => {
+  await open(page);
+  for (const [value, font] of [["우리 가족 여름 바다 여행 정말 즐거웠어요", "동글"], ["우리 가족 여름 바다 여행 정말 즐거웠어요 또 가고 싶어요", "펜글씨"], ["가을 운동회\n우리 반 최고\n청군 이겨라\n백군 이겨라\n와아", "제목"], ["fly high Jpg", "연필"], ["높이 나는 연 gypsy", "명조"], ["우리 반 체육 대회 응원 구호", "굵은"]] as const) {
+    await page.getByRole("button", { name: "글씨 넣기" }).click();
+    await page.getByLabel("넣을 글").fill(value);
+    await page.getByRole("button", { name: `글씨체 ${font}` }).click();
+    if (font === "제목" || font === "굵은") { // 테두리는 글자 밖으로 번진다 — 가장 굵게
+      await page.getByLabel("테두리 켜기").click();
+      await page.getByLabel("테두리 굵게").click();
+    }
+    await page.getByRole("button", { name: "캔버스에 넣기" }).click();
+    await page.getByRole("button", { name: "놓기 확인" }).click({ timeout: 15_000 });
+    await page.waitForTimeout(400);
+    const m = await page.evaluate(() => { const l = (window as any).__artonEngine.getLayers().active; const W = l.canvas.width, H = l.canvas.height; const d = l.ctx.getImageData(0, 0, W, H).data; let n = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; for (let i = 0; i < W * H; i++) if (d[i * 4 + 3] > 20) { n++; const x = i % W, y = (i / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return { n, left: x0, right: W - 1 - x1, top: y0, bottom: H - 1 - y1 }; });
+    console.log("TEXT-LONG", font, JSON.stringify(m));
+    expect.soft(Math.min(m.left, m.right, m.top, m.bottom), `${font}: 종이 가장자리까지 남은 여백`).toBeGreaterThan(8);
+    await page.getByRole("button", { name: "되돌리기", exact: true }).click();
+    await page.waitForTimeout(300);
+    const left = await page.evaluate(() => { const l = (window as any).__artonEngine.getLayers().active; const d = l.ctx.getImageData(0, 0, l.canvas.width, l.canvas.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+    expect.soft(left, `${font}: 되돌린 뒤 남은 픽셀`).toBe(0);
+  }
+});
 
 /* ───────── 무비 ───────── */
 
