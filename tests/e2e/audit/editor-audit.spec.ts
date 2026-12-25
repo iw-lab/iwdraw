@@ -992,3 +992,21 @@ test("레이어: 손가락으로 끌어도 순서가 바뀐다 (07-14, 웨일북
   console.log("LAYER-TOUCH", a, b);
   expect(b).toEqual([...a].reverse());
 });
+
+/* ───────── 도안 목록 ───────── */
+
+const HIDDEN = ["animals_low_07", "pirates_low_02", "birds_low_05", "birds_low_12", "sea_low_07", "weather_nature_low_05", "space_low_04", "food_low_10", "seasons_low_14", "school_low_06"];
+test("도안: 거의 같은 그림은 목록에 한 장만, 숨긴 도안 주소는 그대로 열린다", async ({ page }) => {
+  await open(page);
+  const listed = await page.evaluate(async (ids) => {
+    const m = await (await fetch("/templates/manifest.json", { cache: "no-store" })).json();
+    const all = new Set(Object.values(m.themes as Record<string, { items: { id: string }[] }>).flatMap((t) => t.items.map((i) => i.id)));
+    return ids.filter((i) => all.has(i));
+  }, HIDDEN);
+  console.log("TPL-HIDE", listed.length);
+  expect.soft(listed, "목록에 아직 있는 것").toEqual([]);
+  for (const id of ["animals_low_07", "school_low_06"]) {
+    await open(page, color(`/templates/${id.replace(/_low_\d+$/, "")}/${id}.webp`));
+    await waitLineart(page);
+  }
+});

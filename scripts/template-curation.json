@@ -158,6 +158,18 @@
   "toys_low_08": "요요 그림에 «고무오리» — toys_low_09 와 중복",
   "toys_low_15": "연 두 번째(toys_low_04)"
  },
+ "hide": {
+  "animals_low_07": "safari_low_01(아기 사자)과 거의 같은 그림",
+  "pirates_low_02": "birds_low_04(앵무새)와 거의 같은 그림",
+  "birds_low_05": "farm_low_10(병아리)과 거의 같은 그림",
+  "birds_low_12": "farm_low_09(수탉)와 거의 같은 그림",
+  "sea_low_07": "circus_low_03(공 받는 물개)과 거의 같은 그림",
+  "weather_nature_low_05": "seasons_low_12(눈송이)와 거의 같은 그림",
+  "space_low_04": "weather_nature_low_01(해님)과 거의 같은 그림",
+  "food_low_10": "fruits_veggies_low_10(배)과 거의 같은 그림",
+  "seasons_low_14": "food_low_02(아이스크림)와 거의 같은 그림",
+  "school_low_06": "music_low_15(종)와 거의 같은 그림"
+ },
  "repair": {
   "fruits_veggies_mid_13": "iwart 원본 webp 가 0바이트 — 같은 폴더 png 를 다시 변환"
  },
