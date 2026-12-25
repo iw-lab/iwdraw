@@ -31,6 +31,9 @@ const ANIMALS = [
   "돌고래",
 ];
 
+/** 선생님이 대시보드에서 바로 그릴 때 쓰는 이름 — 학생 수에는 안 센다(worker/index.ts 의 TEACHER_NICK 과 같아야 한다) */
+export const TEACHER_NICK = "선생님";
+
 export function suggestNickname(rng: () => number = Math.random): string {
   const c = COLORS[Math.floor(rng() * COLORS.length)];
   const a = ANIMALS[Math.floor(rng() * ANIMALS.length)];

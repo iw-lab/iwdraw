@@ -80,7 +80,7 @@ export function DrawClient() {
         initialMode={initialMode}
         onSave={session ? handleSave : undefined}
         who={session ? `${session.nickname} · ${session.className}` : undefined}
-        backHref={template ? "/coloring" : "/"}
+        backHref={template ? "/coloring" : session?.teacher ? "/teacher" : "/"}
         galleryHref={session ? "/gallery" : undefined}
       />
       {/* bottom-20: 에디터 저장 토스트(bottom-6)와 겹치지 않게 위로 */}

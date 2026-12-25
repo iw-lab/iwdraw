@@ -52,6 +52,8 @@ app.use("*", async (c, next) => {
 
 // ── 상수(Supabase Edge Function 포팅) ──
 const RATE_WINDOW_MS = 5 * 60_000;
+/** 선생님이 대시보드에서 바로 그릴 때 쓰는 별명 — 학생 수에 안 센다(src/lib/nickname.ts 와 같은 값) */
+const TEACHER_NICK = "선생님";
 const RATE_MAX = 8; // 학생 join 시도 상한/윈도우
 const AUTH_RATE_MAX = 10; // 교사 로그인·가입 시도 상한/윈도우(크리덴셜 스터핑 방어)
 const AUTH_MARKER = "__AUTH__"; // join_attempts 재사용 시 교사 인증 시도 표식
@@ -436,7 +438,7 @@ app.get("/api/classes", requireTeacher, async (c) => {
   // expiring_soon = 삭제 30일 이내 작품 수(created_at ≤ now−150일). 대시보드 임박 배너용.
   const warnBefore = Date.now() - (RETENTION_MS - WARN_MS);
   const { results } = await c.env.DB.prepare(
-    `SELECT c.id, c.name, c.code, c.is_active, c.created_at, COUNT(s.id) AS student_count,
+    `SELECT c.id, c.name, c.code, c.is_active, c.created_at, COUNT(CASE WHEN s.nickname <> '${TEACHER_NICK}' THEN s.id END) AS student_count,
        (SELECT COUNT(*) FROM artworks a WHERE a.class_id = c.id AND a.created_at <= ?) AS expiring_soon
      FROM classes c LEFT JOIN students s ON s.class_id = c.id
      WHERE c.teacher_id = ?

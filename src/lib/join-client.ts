@@ -14,7 +14,8 @@ export interface JoinResult {
   session?: StudentSession;
 }
 
-export async function joinClass(code: string, nickname: string): Promise<JoinResult> {
+/** @param asTeacher 대시보드에서 바로 들어온 선생님 — 이 기기의 «마지막 코드·별명»을 바꾸지 않는다(다음 아이 기본값이 «선생님»이 된다) */
+export async function joinClass(code: string, nickname: string, asTeacher = false): Promise<JoinResult> {
   if (!hasBackend()) {
     return { ok: false, error: "offline" };
   }
@@ -42,8 +43,10 @@ export async function joinClass(code: string, nickname: string): Promise<JoinRes
       className: data.className,
       nickname: data.nickname,
       classCode: code,
+      ...(asTeacher ? { teacher: true } : {}),
     };
     setStudentSession(session);
+    if (asTeacher) return { ok: true, session };
     // 이 기기에 별명 기억 — 다음 입장 때 기본값으로 채워 같은 학생으로 이어지게
     rememberNickname(code, session.nickname);
     // 이 기기에 학급 코드 기억 — 다음 입장 때 코드 입력란을 자동으로 채운다

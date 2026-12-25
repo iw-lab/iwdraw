@@ -16,6 +16,9 @@ import {
 import { ClassGallery } from "./class-gallery";
 import { ShowcaseGuide } from "./showcase-guide";
 import { AssignmentModal } from "./assignment-modal";
+import { joinClass } from "@/lib/join-client";
+import { TEACHER_NICK } from "@/lib/nickname";
+import { clearStudentSession, getStudentSession } from "@/lib/student-session";
 
 const GALLERY_PARAM = "gallery";
 
@@ -34,6 +37,23 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
   const [assignOf, setAssignOf] = useState<ClassRow | null>(null);
   const [origin, setOrigin] = useState("");
   const [showDelete, setShowDelete] = useState(false);
+
+  /* 우리 반에 그리기 — 코드를 다시 치지 않고 «선생님»으로 바로 들어간다(2026-07-16 사용자 «교사도 학급 코드를 가지고
+   * 그릴 수 있게, 지금은 또 나가서 코드를 입력해야»). 저장하면 우리 반 갤러리에 걸린다.
+   * 함께 그리기를 끝낼 때(2026-10-07) 이 길까지 같이 사라졌었다. */
+  const [drawBusy, setDrawBusy] = useState<string | null>(null);
+  const [drawError, setDrawError] = useState<{ id: string; text: string } | null>(null);
+  const drawInClass = async (c: ClassRow) => {
+    setDrawBusy(c.id);
+    setDrawError(null);
+    const res = await joinClass(c.code, TEACHER_NICK, true);
+    if (res.ok) return router.push("/draw?mode=sketch");
+    setDrawBusy(null);
+    setDrawError({ id: c.id, text: res.error ?? "들어가지 못했어요" });
+  };
+  useEffect(() => {
+    if (getStudentSession()?.teacher) clearStudentSession(); // 그리다 돌아왔다 — 다른 화면에서 «선생님» 학생으로 남지 않게
+  }, []);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -171,6 +191,15 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
                 <Button size="md" tone="sky" onClick={() => setBig(c)}>
                   📺 큰 화면으로 보여주기
                 </Button>
+                <Button
+                  size="md"
+                  tone="leaf"
+                  onClick={() => void drawInClass(c)}
+                  disabled={drawBusy !== null || !c.is_active}
+                  title={c.is_active ? "학급 코드를 다시 치지 않고 «선생님»으로 들어가요 — 저장하면 우리 반 갤러리에 걸려요" : "잠근 학급이에요 — «열기»를 누르면 들어갈 수 있어요"}
+                >
+                  {drawBusy === c.id ? "들어가는 중…" : "🎨 우리 반에 그리기"}
+                </Button>
                 <Button size="md" tone="ghost" onClick={() => openGallery(c)}>
                   🖼️ 갤러리
                 </Button>
@@ -198,6 +227,9 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
                   {c.is_active ? "⏸️ 잠그기" : "▶️ 열기"}
                 </Button>
               </div>
+              {drawError?.id === c.id && (
+                <p className="mt-2 text-sm font-semibold text-danger" role="status">{drawError.text}</p>
+              )}
             </Card>
           ))}
         </div>

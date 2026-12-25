@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { Button } from "@/components/ui";
 import { printImageA4, downloadImage } from "@/lib/print";
 import { openPrintWindow, printBook } from "@/lib/print-book";
+import { TEACHER_NICK } from "@/lib/nickname";
 import { groupByDay } from "@/lib/day-group";
 import { GALLERY_GRID, GallerySizeControl, useGallerySize } from "@/components/gallery-size";
 import {
@@ -220,7 +221,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
             className="pressable flex w-full items-center justify-between px-4 py-3 text-left"
           >
             <span className="font-display text-base text-ink">
-              👧 우리 반 별명 <span className="text-sm font-normal text-ink-faint">{students.length}명</span>
+              👧 우리 반 별명 <span className="text-sm font-normal text-ink-faint">{students.filter((s) => s.nickname !== TEACHER_NICK).length}명</span>
             </span>
             <span className="text-ink-faint">{rosterOpen ? "▲ 접기" : "▼ 펼치기"}</span>
           </button>
