@@ -949,7 +949,16 @@ test("C3 확인한 판이 아니면 가린 사본도 안 붙는다(그 사이 �
   expect(st).toBe(409);
   expect(path, "옛 그림을 가린 사본이 새 그림에 안 붙는다").toBe("-");
   const now = (await artsOf(t))[0].created_at;
-  expect((await t.ctx.request.put(`/api/artworks/${id}/showcase-image?ver=${now}`, { data: png })).status()).toBe(200);
+  const up = (v: number) => t.ctx.request.put(`/api/artworks/${id}/showcase-image?ver=${v}`, { data: png }).then((r) => r.status());
+  expect(await up(now)).toBe(200);
+  // 겹친 올리기: 붙은 하나의 파일은 반드시 남고, 나머지 파일은 안 남는다(이름이 하나일 땐 진 요청이 전시 중인 사본을 지웠다)
+  const many = await Promise.all(Array.from({ length: 8 }, () => up(now)));
+  log("C3 겹침", many);
+  expect(many.filter((x) => x !== 200 && x !== 409)).toEqual([]);
+  expect(many).toContain(200);
+  const kept = sql(`SELECT showcase_path FROM artworks WHERE id='${id}'`);
+  await expect.poll(() => r2has(`showcase/${id}`)).toBe(1);
+  expect(r2has(kept)).toBe(1);
 });
 
 test("C5 교사 «우리 반에 그리기»: 코드 없이 그리고 저장하면 우리 반 갤러리에 · 학생 수는 안 늘고 · 뒤로 = 대시보드", async ({ browser }) => {
