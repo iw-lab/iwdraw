@@ -388,6 +388,11 @@ export class ArtEngine {
     return this.symAxis ?? { x: this.width / 2, y: this.height / 2 };
   }
 
+  /** 무비 기록용 — 대칭으로 그은 획만 축 자리를 남긴다 */
+  private axisForLog(): { axis?: { x: number; y: number } } {
+    return this.symmetry === "none" ? {} : { axis: { ...this.axis() } };
+  }
+
   /** 대칭축을 중앙으로 되돌린다(UI: 축 리셋) */
   resetSymmetryAxis(): void {
     this.symAxis = null;
@@ -794,6 +799,7 @@ export class ArtEngine {
         layerId: layer.id,
         points: this.curPoints,
         symmetry: this.symmetry,
+        ...this.axisForLog(),
       });
     }
     this.beforeFull = null;
@@ -1104,6 +1110,7 @@ export class ArtEngine {
         layerId: layer.id,
         points: this.curPoints,
         symmetry: this.symmetry,
+        ...this.axisForLog(),
       });
     } else if (this.quickShapePts) {
       // QuickShape: 프리핸드 대신 스냅 폴리라인을 기록 — 안 하면 히스토리 push만 남아
@@ -1114,6 +1121,7 @@ export class ArtEngine {
         layerId: layer.id,
         points: this.quickShapePts,
         symmetry: this.symmetry,
+        ...this.axisForLog(),
         extra: { shape: true },
       });
     }
@@ -2507,6 +2515,8 @@ export class ArtEngine {
     const rsh = state.height || imgH || this.height;
     if (rsw > 0 && rsh > 0 && (rsw !== this.width || rsh !== this.height)) {
       const rk = Math.min(this.width / rsw, this.height / rsh);
+      for (const st of this.recorder.getLog())
+        if (st.axis) st.axis = { x: st.axis.x * rk + (this.width - rsw * rk) / 2, y: st.axis.y * rk + (this.height - rsh * rk) / 2 };
       this.recorder.rescale(rk, (this.width - rsw * rk) / 2, (this.height - rsh * rk) / 2);
     }
     this.emitLayers();

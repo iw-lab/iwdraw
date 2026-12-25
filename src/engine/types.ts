@@ -122,6 +122,8 @@ export interface RecordedStroke {
   points: StrokePoint[];
   /** 대칭 설정 스냅샷 */
   symmetry: SymmetryMode;
+  /** 대칭으로 그었을 때의 축 자리 — 축은 끌어서 옮길 수 있어 무비가 같은 자리에 비추려면 필요하다 */
+  axis?: { x: number; y: number };
   /** fill/stamp/text 등 비-스트로크 액션의 파라미터 */
   extra?: Record<string, unknown>;
 }
