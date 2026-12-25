@@ -119,7 +119,7 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="mx-auto w-full max-w-[1600px]">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="font-display text-2xl text-ink">내 학급</h1>
         <button onClick={onSignOut} className="text-sm text-ink-faint hover:text-ink-soft">
@@ -162,7 +162,7 @@ export function TeacherDashboard({ onSignOut }: { onSignOut: () => void }) {
           아직 학급이 없어요. 위에서 학급을 만들어 보세요.
         </Card>
       ) : (
-        <div className="grid gap-4">
+        <div className={`grid gap-4 ${classes.length > 1 ? "xl:grid-cols-2" : ""}`}>
           {classes.map((c) => (
             <Card key={c.id}>
               <div className="flex flex-wrap items-center justify-between gap-3">

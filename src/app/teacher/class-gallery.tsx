@@ -7,7 +7,7 @@ import { printImageA4, downloadImage } from "@/lib/print";
 import { openPrintWindow, printBook } from "@/lib/print-book";
 import { TEACHER_NICK } from "@/lib/nickname";
 import { groupByDay } from "@/lib/day-group";
-import { GALLERY_GRID, GallerySizeControl, useGallerySize } from "@/components/gallery-size";
+import { GALLERY_GRID, GALLERY_GRID_WIDE, GallerySizeControl, useGallerySize } from "@/components/gallery-size";
 import {
   deleteArtwork,
   listArtworks,
@@ -160,7 +160,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="mx-auto w-full max-w-[1600px]">
       {/* 폰(390)에선 한 줄에 안 들어간다 — 학급 이름 줄 아래로 도구를 내린다(2026-12-25 실측 60px 넘침) */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <button onClick={onBack} className="pressable min-w-0 truncate rounded-card px-2 text-left text-xl" aria-label="뒤로">
@@ -278,7 +278,7 @@ export function ClassGallery({ klass, onBack }: { klass: ClassRow; onBack: () =>
               📅 {g.label}
               <span className="text-sm font-normal text-ink-faint">{g.items.length}점</span>
             </h2>
-            <div className={`grid gap-3 ${GALLERY_GRID[size]}`}>
+            <div className={`grid gap-3 ${GALLERY_GRID[size]} ${GALLERY_GRID_WIDE[size]}`}>
               {g.items.map((a) => (
             <div key={a.id} className="group relative overflow-hidden rounded-card bg-paper shadow-soft">
               <button
