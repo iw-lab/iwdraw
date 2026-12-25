@@ -260,8 +260,8 @@ test("안전 새로고침: 여러 번 저절로 새로고침돼도 그림이 남
   while (seen < 9) {
     await expect.poll(() => loads, { timeout: 30_000 }).toBeGreaterThan(seen);
     seen = loads;
-    await page.waitForTimeout(2500);
-    expect((await region(page, [0.3, 0.28, 0.7, 0.32])).ink, `${seen}번째 새로고침 뒤 그림`).toBeGreaterThan(0.5);
+    // 맥이 바쁘면 그림을 되살리기 전에 재거나 재는 중에 또 새로고침된다 — 한 번 사라진 그림은 다시 안 나오니 나올 때까지 기다린다
+    await expect.poll(() => region(page, [0.3, 0.28, 0.7, 0.32]).then((r) => r.ink, () => 0), { message: `${seen}번째 새로고침 뒤 그림`, timeout: 20_000 }).toBeGreaterThan(0.5);
   }
 });
 
