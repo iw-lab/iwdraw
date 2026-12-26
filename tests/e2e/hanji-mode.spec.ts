@@ -242,3 +242,34 @@ test("폰: 화선지는 ⋯ 메뉴에서 켜고, 저학년에게도 붓펜이 �
   await page.getByRole("tab", { name: "유화" }).click();
   await expect(page.getByRole("button", { name: "연필", exact: true }), "유화로 가면 숨은 붓펜 대신 연필").toHaveAttribute("aria-pressed", "true");
 });
+
+test("그림판이 준비되기 전에 고른 종이도, 가로↔세로로 돌린 뒤에도 그대로다", async ({ page }) => {
+  // 탭이 살아나는 첫 순간에 누른다 — 맥이 바빠도 늘 «준비 전»이 되게 종이 결 파일은 누른 뒤에 보내 준다
+  let clicked = () => {};
+  const tapped = new Promise<void>((r) => (clicked = r));
+  await page.exposeFunction("__tapped", () => clicked());
+  await page.route("**/textures/**", async (r) => { await tapped; await r.continue(); });
+  await page.addInitScript(() => {
+    const w = window as any;
+    const tick = () => {
+      const t = document.querySelector('[data-mode="hanji"]') as HTMLElement | null;
+      if (t && t.getAttribute("aria-selected") !== "true" && !w.__early) t.click();
+      if (t?.getAttribute("aria-selected") === "true" && !w.__early) { w.__early = w.__artonEngine ? "늦음" : "준비 전"; w.__tapped(); }
+      if (!w.__early) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto("/draw?mode=sketch&backend=gl");
+  const tab = page.getByRole("tab", { name: "화선지" });
+  await page.waitForFunction(() => !!(window as any).__early);
+  expect(await page.evaluate(() => (window as any).__early)).toBe("준비 전");
+  await page.waitForFunction(() => !!(window as any).__artonEngine);
+  await page.waitForTimeout(500);
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => { (window as any).__old = (window as any).__artonEngine; });
+  await page.getByRole("button", { name: "캔버스 방향 바꾸기" }).click();
+  await page.waitForFunction(() => (window as any).__artonEngine !== (window as any).__old);
+  await page.waitForTimeout(300);
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(await page.evaluate(() => (window as any).__artonEngine.mode)).toBe("hanji");
+});

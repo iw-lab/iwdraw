@@ -14,11 +14,11 @@ test.setTimeout(240_000);
 const SHOT = process.env.AUDIT_SHOTS ?? "test-results/audit-shots";
 /** wrangler dev --persist-to 폴더(기본 .wrangler-class) */
 const STATE = process.env.AUDIT_STATE ?? ".wrangler-class";
-const D1DIR = path.join(process.cwd(), STATE + "/v3/d1/miniflare-D1DatabaseObject");
+const D1DIR = path.resolve(STATE + "/v3/d1/miniflare-D1DatabaseObject");
 const dbFile = () => path.join(D1DIR, readdirSync(D1DIR).find((f) => /^[0-9a-f]{64}\.sqlite$/.test(f))!);
 const sql = (q: string) => execFileSync("sqlite3", ["-cmd", ".timeout 20000", dbFile(), q], { encoding: "utf8" }).trim();
 const r2has = (prefix: string) =>
-  Number(execFileSync("sqlite3", ["-cmd", ".timeout 20000", path.join(process.cwd(), STATE + "/v3/r2/miniflare-R2BucketObject", readdirSync(path.join(process.cwd(), STATE + "/v3/r2/miniflare-R2BucketObject")).find((f) => /^[0-9a-f]{64}\.sqlite$/.test(f))!), `SELECT count(*) FROM _mf_objects WHERE key LIKE '${prefix}%'`], { encoding: "utf8" }).trim());
+  Number(execFileSync("sqlite3", ["-cmd", ".timeout 20000", path.resolve(STATE + "/v3/r2/miniflare-R2BucketObject", readdirSync(path.resolve(STATE + "/v3/r2/miniflare-R2BucketObject")).find((f) => /^[0-9a-f]{64}\.sqlite$/.test(f))!), `SELECT count(*) FROM _mf_objects WHERE key LIKE '${prefix}%'`], { encoding: "utf8" }).trim());
 
 let ipN = Math.floor(Math.random() * 60000);
 const newIp = () => { ipN++; return `10.${(ipN >> 16) & 255}.${(ipN >> 8) & 255}.${ipN & 255}`; };
@@ -1079,4 +1079,25 @@ test("C9 반 학생 헤더: 어느 폭에서도 아이콘이 안 찌그러진다
   log("C9", out);
   expect(worst, "가장 좁은 아이콘(정상 20)").toBeGreaterThanOrEqual(18);
   for (const o of out as { w: number; saveRight: number; gallery: number }[]) { expect(o.saveRight, `${o.w} 저장 단추`).toBeLessThanOrEqual(o.w); expect(o.gallery).toBeGreaterThan(0); }
+});
+
+test("A27 화선지로 바꿔 그린 그림은 갤러리에도 화선지로 걸린다 (12-26)", async ({ browser }) => {
+  const t = await mkTeacher(browser);
+  const page = await (await mkStudentCtx(browser)).newPage();
+  await joinUi(page, t.cls.code, "먹물이"); // 주소는 ?mode=sketch
+  await page.getByRole("tab", { name: "화선지" }).click();
+  await page.getByRole("button", { name: "진한 먹" }).click();
+  await stroke(page, 1, 0.4);
+  await sendToGallery(page, "난초");
+  const [a] = await artsOf(t);
+  expect(sql(`SELECT mode FROM artworks WHERE id='${a.id}'`)).toBe("hanji");
+  await page.goto("/gallery");
+  await page.locator("img[alt*='난초'], main img").first().waitFor();
+  const rgb = await page.evaluate(async (src) => {
+    const i = new Image(); i.src = src; await i.decode();
+    const c = document.createElement("canvas"); c.width = 10; c.height = 10;
+    const g = c.getContext("2d")!; g.drawImage(i, 0, 0, 10, 10);
+    return Array.from(g.getImageData(5, 8, 1, 1).data.slice(0, 3));
+  }, await page.locator("main img").first().getAttribute("src").then((s) => s!));
+  expect(rgb[0] - rgb[2], `갤러리 그림의 빈 종이 ${rgb}`).toBeGreaterThan(8);
 });

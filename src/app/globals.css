@@ -241,6 +241,9 @@ button,
     min-width: 44px !important; /* .touch-target 의 48 을 이긴다 */
     padding-inline: 0;
   }
+  .editor-toolbar .editor-modes .hdr-label {
+    display: none; /* 44px 칸엔 글자가 안 들어간다 — 남겨 두면 아이콘을 0px 로 밀어낸다(샌드아트 화면, 12-26) */
+  }
 }
 @media (min-width: 640px) and (max-width: 799px) and (min-height: 560px) {
   .editor-toolbar .editor-save-label {

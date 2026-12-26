@@ -22,6 +22,9 @@ function drawLikeAKid(e: SandEngine) {
   }
 }
 
+/** 이 프로세스가 쓴 CPU 시간(ms) — 벽시계는 맥이 바쁠 때 남의 일까지 잰다(2026-12-26 전체 시험이 한 번 빨개짐) */
+const cpuMs = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+
 describe("그린 과정 기록", { timeout: 400_000 }, () => {
   it("올렸다 받아 다시 그리면 같은 그림(두께·색) · 빛 색·밝기도 따라온다", async () => {
     const e = new SandEngine(800, 533, look);
@@ -67,9 +70,9 @@ describe("그린 과정 기록", { timeout: 400_000 }, () => {
     expect(await decodeRecord(await gz('{"k":"arton-sand","v":1,"w":99999,"h":99999,"ops":[]}'))).toBeNull();
     expect(await decodeRecord(await gz('{"k":"other"}'))).toBeNull();
     // 조작된 큰 판(32768²) — 배열을 만들기 전에 거른다(2GB 할당 금지 · 교차검증 codex)
-    const t0 = performance.now();
+    const t0 = cpuMs();
     expect(await decodeRecord(await gz('{"k":"arton-sand","v":1,"w":32768,"h":32768,"ops":[]}'))).toBeNull();
-    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(cpuMs() - t0).toBeLessThan(1000);
     expect(await decodeRecord(new Blob([new Uint8Array(RECORD_MAX + 1)]))).toBeNull();
     // 압축 폭탄: 0 으로 가득 찬 64MB → 수십 KB gzip. 풀다가 멈춰야 한다
     const bomb = await new Response(new Blob([new Uint8Array(64 * 1024 * 1024)]).stream().pipeThrough(new CompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>)).blob();

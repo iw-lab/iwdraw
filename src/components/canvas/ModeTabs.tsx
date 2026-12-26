@@ -61,7 +61,7 @@ export function ModeTabs({ hasLineart = false, current }: { hasLineart?: boolean
               active ? "bg-coral-soft text-coral-deep ring-2 ring-coral/60 ring-inset" : "text-ink-soft hover:bg-surface-2"
             }`}
           >
-            <ToolIcon name={m.icon} className="h-6 w-6" />
+            <ToolIcon name={m.icon} className="h-6 w-6 shrink-0" />
             {/* 라벨 on/off는 헤더가 실측으로 정한다(Editor의 useAutoHeaderLabels).
                 뷰포트 폭으로 못 정한다 — 학급/협동 여부에 따라 헤더 항목 수가 달라진다. */}
             <span className="hdr-label">{m.label}</span>

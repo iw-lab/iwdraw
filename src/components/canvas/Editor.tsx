@@ -296,6 +296,12 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
   };
   const mode = useEditor((s) => s.mode);
   const setMode = useEditor((s) => s.setMode);
+  /* 주소의 모드(?mode=, 도안이면 색칠)는 들어올 때 한 번만. 그림판(CanvasStage)이 준비될 때마다 넣었더니, 느린 기기에서 기다리는 동안이나
+   * 가로↔세로로 돌릴 때 아이가 고른 종이가 되돌아갔다(2026-12-26). 엔진은 붙을 때 스토어의 모드를 받는다. */
+  useEffect(() => {
+    const first = lineartSrc ? "coloring" : initialMode;
+    if (first) useEditor.getState().setMode(first);
+  }, [initialMode, lineartSrc, navKey]);
   const juniorMode = useEditor((s) => s.juniorMode);
   const toggleJunior = useEditor((s) => s.toggleJunior);
   const restoreAt = useEditor((s) => s.restoreAvailable);
@@ -1020,7 +1026,6 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
             }
             lineartSrc={lineart}
             baseSrc={base}
-            initialMode={initialMode}
             orientation={orientation}
             onEngineReady={(e) => {
               engineRef.current = e;

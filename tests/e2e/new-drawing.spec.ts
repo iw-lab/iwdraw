@@ -64,7 +64,7 @@ test("빈 종이에서 새 그림 = 그림이 지워진다", async ({ page }) =>
   const empty = await inkRatio(page);
   await drawStroke(page);
   const drawn = await inkRatio(page);
-  expect(drawn, "획이 그려져야 한다").toBeGreaterThan(empty + 0.002);
+  expect(drawn, "획이 그려져야 한다").toBeGreaterThan(empty + 0.0015); // 연필에 종이 이빨을 넣은 뒤(12-25) 0.00197
   await clickNewDrawing(page);
   const after = await inkRatio(page);
   console.log("NEW-DRAWING blank", { empty, drawn, after });

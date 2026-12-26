@@ -411,6 +411,9 @@ describe("높은 더미 위 색(2026-11-10 사용자 «높게 쌓인 모래 위�
   });
 });
 
+/** 이 프로세스가 쓴 CPU 시간(ms) — 벽시계는 맥이 바쁠 때 남의 일까지 잰다(2026-12-26 전체 시험이 한 번 빨개짐) */
+const cpuMs = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+
 /* 2026-11-10 사용자 «오래 사용할수록 렉» — 기록 접기를 한 번에 몰아 해 맥에서도 5.5초 멈췄다(웨일북 수십 초) */
 describe("오래 그려도 멈추지 않는다", () => {
   it("접기는 붓질(commit) 안에서 하지 않고 쉬는 짬에 조각으로 — 조각 하나는 예산 근처에서 끝나고, 다 접으면 base+ops = 지금 판", () => {
@@ -421,9 +424,9 @@ describe("오래 그려도 멈추지 않는다", () => {
     for (let i = 0; i < UNDO_MAX + 12; i++) {
       const op = i % 3 === 2 ? stroke("finger", 10, real, 100 + i) : stroke("pour", 10, long, 100 + i);
       e.sim.apply(op);
-      const t0 = performance.now();
+      const t0 = cpuMs();
       (e as unknown as { commit(o: SandOp): void }).commit(op);
-      worst = Math.max(worst, performance.now() - t0);
+      worst = Math.max(worst, cpuMs() - t0);
     }
     expect(e.foldPending, "접기가 시작됐다").toBe(true);
     expect(e.base, "commit 안에서 접지 않는다").toBeNull();

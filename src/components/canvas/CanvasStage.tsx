@@ -20,8 +20,6 @@ export interface CanvasStageProps {
   lineartSrc?: string;
   /** 그대로 이어 그리기 — 변환 없이 그림 레이어에 까는 원본 이미지 */
   baseSrc?: string;
-  /** 초기 모드(랜딩에서 ?mode=... 로 진입) */
-  initialMode?: Mode;
   /** 빈 캔버스 방향 */
   orientation?: "landscape" | "portrait";
   onEngineReady?: (engine: ArtEngine) => void;
@@ -42,7 +40,6 @@ function loadImageSize(src: string): Promise<number> {
 export function CanvasStage({
   lineartSrc,
   baseSrc,
-  initialMode,
   orientation = "landscape",
   onEngineReady,
 }: CanvasStageProps) {
@@ -95,16 +92,12 @@ export function CanvasStage({
     // QA/디버그 핸들 — 확대 배율 등 내부 상태를 e2e에서 실측한다
     (window as unknown as { __artonEngine?: ArtEngine }).__artonEngine = engine;
     attach(engine);
-    const store = useEditor.getState();
+    // 모드는 여기서 넣지 않는다 — 들어올 때 Editor 가 정하고, 엔진은 붙을 때 스토어의 것을 받는다
     if (lineartSrc) {
-      store.setMode("coloring");
       void engine.loadLineart(lineartSrc);
     } else if (baseSrc) {
       // 그대로 이어 그리기 — 원본을 그림 레이어에 깔고 자유 그리기 모드
-      if (initialMode) store.setMode(initialMode);
       void engine.loadBaseImage(baseSrc);
-    } else if (initialMode) {
-      store.setMode(initialMode);
     }
     onEngineReady?.(engine);
     // 데스크톱 트랙패드/마우스 줌(ctrl+wheel)은 touch-action·viewport 잠금으로 못 막는다

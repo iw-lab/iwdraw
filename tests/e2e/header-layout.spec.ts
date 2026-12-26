@@ -107,3 +107,27 @@ test("창을 좁히면 헤더 라벨이 그때그때 다시 접힌다", async ({
   );
   expect(tall).toBe(0);
 });
+
+/*
+ * 태블릿 세로 폭에서 모드 탭 아이콘이 글자에 밀려 0px 로 사라지던 것(2026-12-26, 샌드아트 화면의 화선지·샌드아트 탭).
+ * 그리기 화면과 샌드아트 화면이 같은 탭을 쓰므로 둘 다 잰다. 폰 폭도 함께 — 탭이 둘째 줄로 가는 배치라 따로 눌릴 수 있다.
+ */
+for (const url of ["/draw?mode=sketch", "/sand"]) {
+  test(`${url} 헤더: 폰~노트북 어느 폭에서도 단추 아이콘이 안 눌린다`, async ({ page }) => {
+    await page.goto(url);
+    await page.locator("header [role=tablist]").waitFor();
+    const bad: string[] = [];
+    for (const width of [360, 390, 640, 712, 768, 799, 800, 820, 911, 912, 1024, 1366]) {
+      await page.setViewportSize({ width, height: 1024 });
+      await page.waitForTimeout(400);
+      const got = await page.evaluate(() =>
+        [...document.querySelectorAll("header button, header a")]
+          .filter((e) => e.getBoundingClientRect().height > 0 && e.querySelector("svg, img"))
+          .map((e) => ({ name: e.getAttribute("aria-label") ?? "", w: Math.round(e.querySelector("svg, img")!.getBoundingClientRect().width) }))
+          .filter((o) => o.w < 18),
+      );
+      for (const g of got) bad.push(`${width}px ${g.name} ${g.w}px`);
+    }
+    expect(bad).toEqual([]);
+  });
+}

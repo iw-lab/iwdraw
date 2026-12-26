@@ -47,6 +47,8 @@ test("과정까지 확인해 건 샌드아트는 전시관 재생 화면에서 �
   await expect(dlg.locator("[data-showcase-replay-box]")).toBeVisible();
   await expect(dlg.locator("[data-showcase-replay-check]"), "과정을 보기 전엔 과정 걸기 칸이 잠김").toBeDisabled();
   // 네모로 가리면 과정은 못 건다
+  // 그림이 뜬 뒤에 잰다 — 뜨기 전 자리로 끌면 아래 글자를 긁는다(맥이 바쁠 때 빨갛던 까닭, 12-26)
+  await expect.poll(() => dlg.locator("[data-cover-box] img").evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   const cb = (await dlg.locator("[data-cover-box]").boundingBox())!;
   await tp.mouse.move(cb.x + 10, cb.y + 10);
   await tp.mouse.down();
