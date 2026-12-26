@@ -225,6 +225,38 @@ button,
   box-shadow: -10px 0 10px 4px var(--color-paper, #fff); /* 뒤로 지나가는 단추가 스러져 «더 있다»가 보인다 */
 }
 
+/* 태블릿 세로(640~911px) — 모드 탭이 여섯(화선지·샌드아트까지)이라 48px 칸 그대로면 헤더가 890px 로 넘쳐 옆으로 밀어야 했다
+   (2026-12-26 실측, 다섯일 때도 838px). 칸을 44px(애플 터치 하한)로, 사이를 좁혀 768px 부터 한눈에 다 들어온다 */
+@media (min-width: 640px) and (max-width: 911px) and (min-height: 560px) {
+  .editor-toolbar {
+    gap: 2px;
+    padding-inline: 8px;
+  }
+  .editor-toolbar .editor-modes [role="tablist"] {
+    gap: 0;
+  }
+  .editor-toolbar .editor-modes [role="tab"] {
+    justify-content: center;
+    width: 44px;
+    min-width: 44px !important; /* .touch-target 의 48 을 이긴다 */
+    padding-inline: 0;
+  }
+}
+@media (min-width: 640px) and (max-width: 799px) and (min-height: 560px) {
+  .editor-toolbar .editor-save-label {
+    display: none; /* 아이콘과 aria-label 로 뜻이 남는다 */
+  }
+  .editor-toolbar .touch-target {
+    min-width: 44px;
+    padding-inline: 8px;
+  }
+  .editor-toolbar > .editor-save {
+    width: 48px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+
 /* ⋯ 메뉴 속 샌드아트·우리 반 갤러리 — 폰(⋯ 메뉴가 열리는 크기)에서만. 넓은 화면엔 헤더에 따로 있다 */
 .editor-more-phone {
   display: none !important;
@@ -316,8 +348,8 @@ button,
       flex: 0 1 48px;
       min-width: 40px !important; /* .touch-target 의 min-width 48 을 이긴다 — 폰 헤더 탭만 */
     }
-    /* 그리기 화면 폰 헤더엔 모드 탭 넷만 — 다섯째(샌드아트)는 ⋯ 메뉴로(.editor-more-phone). 샌드아트 화면은 탭이 둘째 줄이라 다섯 다 둔다 */
-    & .editor-modes:not(.sand-modes) [data-mode="sand"] {
+    /* 그리기 화면 폰 헤더엔 모드 탭 넷만 — 화선지·샌드아트는 ⋯ 메뉴로(.editor-more-phone). 샌드아트 화면은 탭이 둘째 줄이라 다 둔다 */
+    & .editor-modes:not(.sand-modes) :is([data-mode="sand"], [data-mode="hanji"]) {
       display: none;
     }
     & .editor-save {

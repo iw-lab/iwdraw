@@ -22,9 +22,12 @@ import { History } from "./core/History";
 import { StrokeRecorder } from "./core/StrokeRecorder";
 import { AutoSave, type SavedState } from "./core/AutoSave";
 import { smearSegment } from "./tools/SmudgeTool";
+import { bleedReach } from "./core/inkBleed";
 import { drawPaperRelief, drawPaperTint, onPaperReliefLoad, workCanvas, type PaperKind, type PxRect } from "./core/paper";
 
 /** 캔버스 요철 soft-light 세기(0~1) — 아트봉봉 화면과 나란히 보고 맞춘 값(2026-10-08) */
+/** 화선지에서 번지는 도구 — 마른 매체(연필·크레용·파스텔)와 되직한 물감(유화·아크릴)은 안 번진다 */
+const HANJI_BLEED: Partial<Record<BrushId, number>> = { inkbrush: 0.9, watercolor: 0.75, signpen: 0.5, marker: 0.4 };
 const PAPER_RELIEF_STRENGTH = 0.6; // 아트봉봉 화면과 같은 배율로 나란히 맞춘 값(2026-10-08)
 import { tilesForRect, copyTiles, readTiles, TileSnapshotCommand, type TileRect } from "./core/tiles";
 import type { Layer } from "./core/LayerStack";
@@ -329,6 +332,7 @@ export class ArtEngine {
       sketch: "pencil",
       watercolor: "watercolor",
       oil: "oil",
+      hanji: "inkbrush",
       coloring: "crayon",
     };
     this.setBrush(def[mode]);
@@ -456,7 +460,7 @@ export class ArtEngine {
   /** 모드가 캔버스(종이)를 결정 — 유화=린넨천, 수채=수채용지, 그 외=매끈한 도화지.
    * 예외: 붓펜은 모드와 무관하게 화선지(먹이 스미는 종이). */
   private paperKindForMode(): PaperKind {
-    if (this.paperBrushId === "inkbrush") return "hanji";
+    if (this.mode === "hanji" || this.paperBrushId === "inkbrush") return "hanji";
     return this.mode === "oil" ? "linen" : this.mode === "watercolor" ? "cotton" : "smooth";
   }
 
@@ -466,7 +470,20 @@ export class ArtEngine {
   private paperTintKindForMode(): PaperKind {
     // 화면의 종이(캔버스)는 모드만 따른다 — 붓펜을 고르면 바탕 전체가 한지로 바뀌던 것은 «도구를 골랐는데
     // 캔버스가 바뀐다»로 읽혔다(2026-10-08 사용자). 한지 결은 붓펜 획 안(paperKindForMode)에만 남긴다.
-    return this.mode === "oil" ? "linen" : "smooth";
+    return this.mode === "oil" ? "linen" : this.mode === "hanji" ? "hanji" : "smooth";
+  }
+
+  /** 저장본·무비에도 깔 종이 — 화선지만. 바탕색이 있는 종이라 흰 바탕으로 저장하면 화면과 다른 그림이 된다
+   * (린넨·도화지 결은 지금까지처럼 화면에만) */
+  get exportPaper(): PaperKind | undefined {
+    return this.mode === "hanji" ? "hanji" : undefined;
+  }
+
+  /** 화선지에서 이 획이 얼마나 번지나 — 물기 있는 도구만, 물 양만큼. 가는 획은 덜 퍼진다 */
+  private bleedFor(brush: BrushBase, px: number): { bleed: number; bleedPx: number } {
+    const k = this.mode === "hanji" ? (HANJI_BLEED[brush.cfg.id] ?? 0) : 0;
+    const water = this.settings.waterAmount;
+    return { bleed: k * Math.min(1, water * 1.6), bleedPx: clamp(px * 0.3, 2.5, 16) * (0.5 + water * 0.8) };
   }
 
   private brushContext(): StrokeContext {
@@ -483,6 +500,7 @@ export class ArtEngine {
     // 종이 결 침식·wet edge는 획 폭에 비례하는 "질감"인데, 획이 1~3px이면 골 하나가
     // 획 전체를 관통해 알파를 0으로 만든다(= 끊김). 8px 미만은 강도를 폭에 비례 감쇠.
     const thin = Math.min(1, pxSize / 8);
+    const bleed = this.bleedFor(brush, pxSize);
     /* ⚠️ 백화 모드(grainLift: 유화·오일파스텔)만 감쇠에서 빼 보았으나 **효과 0**이었다
      * (2026-07-29 A/B: 굵기 3 유화붓 내부 결 0.034 → 0.034, 오일파스텔 0.219 → 0.221).
      * 이유 = 백화 기여분이 셰이더의 합산 캡(어두운 색 lift ≤0.2, 밝은 색 ≤0.34)에 이미
@@ -499,7 +517,9 @@ export class ArtEngine {
       strokeOpacity: wash
         ? clamp(brush.cfg.washOpacity * (brush.cfg.opacityAsDilution ? 1 : this.settings.opacity), 0, 1)
         : 1,
-      wetEdge: brush.cfg.wetEdge * thin,
+      // 번지는 종이엔 마른 먹 테가 안 남는다 — 테의 흐림 필터가 번짐보다 비싸서, 빼면 화선지가 스케치보다 가볍다
+      wetEdge: bleed.bleed ? 0 : brush.cfg.wetEdge * thin,
+      ...bleed,
       tooth: brush.cfg.tooth * toothForWidth(pxSize),
       impasto: brush.cfg.impasto,
       impastoShadow: brush.cfg.impastoShadow,
@@ -557,6 +577,10 @@ export class ArtEngine {
     // 미러는 1/4 축소 + willReadFrequently 캔버스 1회 리드백 — 획 도중 getImageData 0회
     // (레이어 원본 반복 리드백은 GPU 동기화 히치, 7MB 원본 스냅샷은 과거 제거된 히치)
     this.brush.baseSampler = this.brush.cfg.wetMix > 0 ? this.makeWetMixSampler() : null;
+    if (this.soak) {
+      this.endSoak(); // 앞 획이 번지는 중이면 바로 끝 모습으로
+      this.requestComposite();
+    }
     this.quickShapeApplied = false;
     this.curPoints = [this.stabilizer.begin(p)];
     this.leadRaw = null;
@@ -666,6 +690,8 @@ export class ArtEngine {
 
     // 합성 직전 스냅샷(레이어는 아직 미변경 상태) — 더티 타일만 읽는다.
     // 전체 캔버스 getImageData(6.4MB)를 획마다 하면 저사양 기기에서 GC 스파이크(실측).
+    const soak = this.captureSoak();
+    if (!this.quickShapeApplied) this.reserveBleed();
     if (!this.beforeFull) this.captureBeforeTiles();
     if (this.quickShapeApplied) {
       // 도형이 프리핸드를 "대체"한다 — 프리핸드 스트로크 버퍼를 합성하면
@@ -676,6 +702,7 @@ export class ArtEngine {
     }
     this.finalizeStroke(this.quickShapeApplied);
     this.requestComposite(); // 획이 레이어에 들어간 뒤 한 번 통째로 — 부분 합성은 획 도중에만
+    if (soak) this.soak = soak;
   }
 
   /** 진행 중 획 폐기(핀치 진입 등) — 레이어·히스토리·레코더에 아무것도 남기지 않는다.
@@ -1078,6 +1105,59 @@ export class ArtEngine {
     this.strokeBBox.maxY = Math.max(this.strokeBBox.maxY, y + r);
   }
 
+  /** 번짐이 dab 밖으로 나가는 만큼 되돌리기 범위를 넓힌다 — 안 넓히면 되돌려도 번진 자국이 남는다 */
+  private reserveBleed(): void {
+    const bb = this.strokeBBox;
+    if (!this.brush || !isFinite(bb.minX)) return;
+    const { bleed, bleedPx } = this.bleedFor(this.brush, this.brush.strokePx(this.settings.size));
+    if (!bleed) return;
+    const r = bleedReach(bleedPx);
+    this.strokeBBox = { minX: bb.minX - r, minY: bb.minY - r, maxX: bb.maxX + r, maxY: bb.maxY + r };
+  }
+
+  /* ── 스르르 번지는 움직임(표시 전용) ──
+   * 레이어에는 번진 결과가 바로 들어간다(저장·되돌리기는 늘 최종). 화면만 «떼기 직전 모습»을 위에 덮어 0.4초 동안 걷어 낸다.
+   * 저사양 약속: 표시 배율이 1인 기기(웨일북 등)는 아예 안 하고, 하다가 프레임이 밀리면 그 자리에서 끝낸다. */
+  private soak: { snap: HTMLCanvasElement; dev: [number, number, number, number]; doc: PxRect; t0: number } | null = null;
+  private captureSoak(): typeof this.soak {
+    if (!this.brush || this.quickShapeApplied || this.dprCap <= 1 || typeof window === "undefined") return null;
+    if (!this.bleedFor(this.brush, 1).bleed || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return null;
+    const b = this.strokeBBox;
+    if (!isFinite(b.minX)) return null;
+    if (this.needsComposite) this.compositeNow(); // 마지막 dab 까지 화면에
+    const r = bleedReach(21);
+    const clip = this.deviceClip({ x: b.minX - r, y: b.minY - r, w: b.maxX - b.minX + r * 2, h: b.maxY - b.minY + r * 2 });
+    if (!clip) return null;
+    const [x, y, w, h] = clip.dev;
+    const snap = document.createElement("canvas");
+    snap.width = w;
+    snap.height = h;
+    snap.getContext("2d")!.drawImage(this.cm.display, x, y, w, h, 0, 0, w, h);
+    return { snap, ...clip, t0: 0 };
+  }
+  private endSoak(): void {
+    if (this.soak) this.soak.snap.width = this.soak.snap.height = 0; // GPU 메모리 바로 돌려준다
+    this.soak = null;
+  }
+  /** 한 프레임 — 덮개를 조금 더 걷는다. painted = 이번 프레임에 이미 통째로 합성했다 */
+  private stepSoak(now: number, dt: number, painted: boolean): void {
+    const s = this.soak!;
+    // 획을 뗀 직후의 첫 합성 말고 다른 변화(확대·되돌리기·새 획…)가 끼면 덮개는 옛 그림이다 — 걷고 끝
+    if (s.t0 && (painted || dt > 60)) {
+      this.endSoak();
+      if (!painted) this.requestComposite();
+      return;
+    }
+    if (!s.t0) s.t0 = now;
+    const t = Math.min(1, (now - s.t0) / 400);
+    if (!painted) this.compositeNow(s);
+    if (t >= 1) return this.endSoak();
+    const ctx = this.cm.displayCtx;
+    ctx.globalAlpha = (1 - t) * (1 - t);
+    ctx.drawImage(s.snap, s.dev[0], s.dev[1]);
+    ctx.globalAlpha = 1;
+  }
+
   /** 스트로크 종료 후 더티 타일 before/after를 커맨드로 기록 */
   private finalizeStroke(alreadyRecorded: boolean): void {
     const bb = this.strokeBBox;
@@ -1167,6 +1247,7 @@ export class ArtEngine {
     };
     const remoteWash = brush.cfg.strokeBlend === "wash";
     const remotePx = settings.size * brush.cfg.sizeScale;
+    const bleed = this.bleedFor(brush, remotePx);
     const ctx: StrokeContext = {
       layerCanvas: layer.canvas,
       tip: brush.cfg.tip === "bristle" && remotePx < 40 ? "bristle-bold" : brush.cfg.tip,
@@ -1177,7 +1258,8 @@ export class ArtEngine {
       strokeOpacity: remoteWash
         ? clamp(brush.cfg.washOpacity * (brush.cfg.opacityAsDilution ? 1 : meta.opacity), 0, 1)
         : 1,
-      wetEdge: brush.cfg.wetEdge,
+      wetEdge: bleed.bleed ? 0 : brush.cfg.wetEdge,
+      ...bleed,
       tooth: brush.cfg.tooth * toothForWidth(remotePx),
       impasto: brush.cfg.impasto,
       impastoShadow: brush.cfg.impastoShadow,
@@ -1606,6 +1688,7 @@ export class ArtEngine {
       this.paintDabs(this.brush.move(pts[i]), pts[i]);
     }
     this.paintDabs(this.brush.end(), pts[pts.length - 1]);
+    this.reserveBleed();
     if (!this.beforeFull) this.beforeFull = this.snapshotActiveLayer();
     this.cm.backend.endStroke();
     this.finalizeStroke(false);
@@ -1998,6 +2081,10 @@ export class ArtEngine {
     const take = this.cm.backend.takeFrameDirty?.();
     if (full || !this.partialComposite || !this.brush || take === undefined || take === "full") return null;
     if (take === null) return "skip";
+    return this.deviceClip(take) ?? "skip";
+  }
+  /** 판 사각형 → 다시 그릴 화면(기기 픽셀) 사각형과 그것이 읽는 판 영역. 화면 밖이면 null */
+  private deviceClip(take: PxRect): { dev: [number, number, number, number]; doc: PxRect } | null {
     const dpr = this.cm.dpr;
     const k = this.view.scale * dpr;
     const ox = this.view.ox * dpr;
@@ -2009,7 +2096,7 @@ export class ArtEngine {
     const y0 = Math.max(0, Math.floor(take.y * k + oy) - 1);
     const x1 = Math.min(W, Math.ceil((take.x + take.w) * k + ox) + 1);
     const y1 = Math.min(H, Math.ceil((take.y + take.h) * k + oy) + 1);
-    if (x1 <= x0 || y1 <= y0) return "skip";
+    if (x1 <= x0 || y1 <= y0) return null;
     // 그 화면 사각형이 읽는 판 영역 + 확대·축소 보간 이웃(2px) — 미리보기 버퍼는 이 안만 새로 만든다
     const m = Math.ceil(2 / Math.min(1, k)) + 1;
     const dx0 = Math.max(0, Math.floor((x0 - ox) / k) - m);
@@ -2067,6 +2154,7 @@ export class ArtEngine {
         // 수채/유화 시간 진행 시뮬
         const changed = this.cm.backend.tick(dt);
         if (changed) this.requestComposite();
+        const painted = this.needsComposite;
         if (this.needsComposite) {
           const t0 = performance.now();
           this.compositeNow();
@@ -2076,6 +2164,7 @@ export class ArtEngine {
           // 큐잉으로 이 값이 안 잡히는 브러시는 위의 rAF gap 신호가 렉을 잡는다.
           this.trackCompositeCost(performance.now() - t0);
         }
+        if (this.soak) this.stepSoak(nowMs, dt, painted);
       } catch (err) {
         this.loopErrors++;
         if (this.loopErrors <= 3) console.error("[ArtEngine] 렌더 루프 오류(계속 진행)", err);
@@ -2195,8 +2284,8 @@ export class ArtEngine {
   /** 최근 120ms+ rAF gap의 시각·크기(최대 3개) — 슬라이딩 창 판정용 */
   private lagGaps: { t: number; dt: number }[] = [];
 
-  private compositeNow(): void {
-    const clip = this.frameClip();
+  private compositeNow(only?: { dev: [number, number, number, number]; doc: PxRect }): void {
+    const clip = only ?? this.frameClip();
     if (clip === "skip") return;
     const ctx = this.cm.displayCtx;
     const dpr = this.cm.dpr; // 표시 백킹 배율 — 이후 모든 그리기는 논리 좌표 그대로
@@ -2525,6 +2614,7 @@ export class ArtEngine {
       this.recorder.rescale(rk, (this.width - rsw * rk) / 2, (this.height - rsh * rk) / 2);
     }
     this.emitLayers();
+    if (state.mode) this.emit("modeRestored", { mode: state.mode as Mode });
     this.requestComposite();
     return true;
   }

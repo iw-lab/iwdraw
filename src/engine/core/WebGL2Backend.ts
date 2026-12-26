@@ -2,7 +2,7 @@ import type { BackendCaps, Dab, RGB } from "../types";
 import { frameBounds, getTipEpoch, getTipPixels, makeTipHighlightCanvas, type RendererBackend, type StrokeContext } from "./backend";
 import { isRibbonTip } from "./ribbon";
 import { growRect, IMPASTO_REACH, paperGrainTile, toothTile, WORK, type PaperKind, type PxRect } from "./paper";
-import { composeStroke, intersect, type StrokeSource } from "./strokeCompose";
+import { composeStroke, intersect, strokeReach, type StrokeSource } from "./strokeCompose";
 import type { TipKind } from "../brushes/BrushBase";
 
 /*
@@ -761,9 +761,9 @@ export class WebGL2Backend implements RendererBackend {
   };
 
   /** 획이 있는 곳 — 후처리가 번지는 거리까지 */
-  private inkRect(b: PxRect | null): PxRect | null {
+  private inkRect(b: PxRect | null, final = false): PxRect | null {
     if (!b || !this.ctx) return null;
-    return growRect(b, this.ctx.impasto > 0 ? IMPASTO_REACH + 2 : 2, this.width, this.height);
+    return growRect(b, strokeReach(this.ctx, final), this.width, this.height);
   }
 
   presentStroke(target: CanvasRenderingContext2D, region?: PxRect, origin?: { x: number; y: number }): void {
@@ -779,7 +779,7 @@ export class WebGL2Backend implements RendererBackend {
     this.previewDabs = []; // 꼬리는 brush.end() 가 확정 dab 으로 이미 그렸다
     // 종이 결·마른 붓 반점은 dab 셰이더에서 실시간 적용됨(프리뷰=최종 — 펜 뗄 때
     // 구멍 팝인 금지, 2026-07-06 사용자 실측). wet edge·임파스토 릴리프만 2D 후처리
-    const R = this.inkRect(this.strokeBounds);
+    const R = this.inkRect(this.strokeBounds, true);
     const layerCtx = (this.ctx.layerCanvas as HTMLCanvasElement).getContext("2d")!;
     if (R) composeStroke(layerCtx, this.ctx, this.source, R, this.width, this.height, { final: true });
     this.ctx = null;

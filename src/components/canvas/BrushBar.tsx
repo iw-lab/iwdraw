@@ -41,11 +41,12 @@ export function BrushBar() {
   const brush = useEditor((s) => s.brush);
   const setBrush = useEditor((s) => s.setBrush);
   const junior = useEditor((s) => s.juniorMode);
+  const hanji = useEditor((s) => s.mode === "hanji"); // 화선지에선 저학년에게도 붓펜을 보여 준다
 
   const tools: { id: BrushId; label: string }[] = [
     // 클릭(포인터): 그려지지 않는 도구 — 다 그린 뒤 제안·버튼을 눌러도 오작화가 없다
     { id: "pointer", label: "클릭" },
-    ...BRUSH_META.filter((b) => (junior ? b.junior : true)).map((b) => ({
+    ...BRUSH_META.filter((b) => (junior ? b.junior || (hanji && b.id === "inkbrush") : true)).map((b) => ({
       id: b.id,
       label: b.label,
     })),

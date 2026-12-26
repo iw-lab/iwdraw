@@ -295,6 +295,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
     draftIdRef.current = lineage.reset(id);
   };
   const mode = useEditor((s) => s.mode);
+  const setMode = useEditor((s) => s.setMode);
   const juniorMode = useEditor((s) => s.juniorMode);
   const toggleJunior = useEditor((s) => s.toggleJunior);
   const restoreAt = useEditor((s) => s.restoreAvailable);
@@ -465,8 +466,8 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
         const draftId = draftIdRef.current;
         if (submit) {
           // 갤러리 제출(R2 누적) = webp 원본 — 무료 스토리지 한도를 6~7배 더 버틴다.
-          const image = await exportWebp(layers, engine.width, engine.height);
-          const thumb = await exportThumb(layers, engine.width, engine.height);
+          const image = await exportWebp(layers, engine.width, engine.height, engine.exportPaper);
+          const thumb = await exportThumb(layers, engine.width, engine.height, engine.exportPaper);
           // 같은 그림 재저장이면 같은 draft 토큰으로 → 서버가 자기 행을 덮어써 최신본만 남김.
           await onSave!(image, thumb, draftId, title);
           sentRef.current.add(draftId);
@@ -480,6 +481,7 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
           const png = await exportPng(layers, engine.width, engine.height, {
             background: true,
             scale: 1,
+            paper: engine.exportPaper,
           });
           const url = URL.createObjectURL(png);
           const a = document.createElement("a");
@@ -872,6 +874,20 @@ export function Editor({ lineartSrc, baseSrc, navKey, initialMode, onSave, who, 
               <span className={confirmNew ? "" : "hdr-label"}>
                 {confirmNew ? "정말요?" : "새 그림"}
               </span>
+            </button>
+            {/* 화선지 — 샌드아트와 같은 까닭으로 폰에서만 여기. 다시 누르면 스케치로 */}
+            <button
+              onClick={() => {
+                setMode(mode === "hanji" ? "sketch" : "hanji");
+                setMoreOpen(false);
+              }}
+              aria-pressed={mode === "hanji"}
+              className={`editor-more-phone ${iconBtn}`}
+              aria-label="화선지"
+              data-testid="more-hanji"
+            >
+              <Icon name="hanji" className="h-5 w-5" />
+              <span className="hdr-label">화선지</span>
             </button>
             {/* 샌드아트 — 폰에서만 여기(헤더 모드 탭 다섯 개가 412px 헤더에 안 들어가 다섯째가 삐져나갔다 · 2026-11-04 사용자 폰).
                 태블릿·PC 는 모드 탭에 있고 이 단추는 감춘다(globals.css .editor-more-phone) */}

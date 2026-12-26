@@ -2,6 +2,7 @@ import { buildBarrierFromLineart, floodFill } from "../brushes/FillTool";
 import { createBrush } from "../brushes";
 import { blendToComposite } from "../core/backend";
 import type { Layer, LayerStack } from "../core/LayerStack";
+import { drawPaperTint, type PaperKind } from "../core/paper";
 import { smearSegment } from "../tools/SmudgeTool";
 import { drawStampOnCtx, getStamp } from "../tools/StampTool";
 import { mirrorDab, mirrorPoint } from "../tools/Symmetry";
@@ -25,6 +26,7 @@ export function createMovieStage(
   layers: LayerStack,
   width: number,
   height: number,
+  paper?: PaperKind,
 ): ReplayHandle {
   const out = display.getContext("2d")!;
   /** 획이 있는 레이어만 재생 캔버스를 갖는다(layerId → 캔버스). 지금은 지워진 레이어의 획도 지워질 때까지 보인다 */
@@ -75,6 +77,12 @@ export function createMovieStage(
     if (!real) for (const [id, c] of drawn) if (!known.has(id)) paint(null, c.canvas);
     const la = layers.lineart;
     if (la) paint(la, la.view ?? la.canvas);
+    if (paper) {
+      out.save();
+      out.globalCompositeOperation = "multiply"; // 화면(compositeBody)과 같은 순서 — 종이는 맨 위에 곱한다
+      drawPaperTint(out, width, height, paper);
+      out.restore();
+    }
   };
 
   /** 페인트통이 칸을 찾는 그림 — 엔진 doFill 처럼 도안 선만 빼고 «그때 보이던 층»을 모두 합친 것 */

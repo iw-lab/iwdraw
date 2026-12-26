@@ -27,6 +27,10 @@ export interface StrokeContext {
   strokeOpacity: number;
   /** 획 실루엣 가장자리 안료 몰림 강도 0~1(수채) — endStroke에서 applyWetEdge */
   wetEdge: number;
+  /** 화선지 번짐 0~1 — 펜을 뗄 때 한 번 획 둘레로 먹물이 배어난다(inkBleed.ts). 0 = 없음(화선지 모드 밖은 늘 0) */
+  bleed: number;
+  /** 번짐이 퍼지는 거리(px) */
+  bleedPx: number;
   /**
    * 종이 이빨 0~1(연필·색연필) — 획이 다 쌓인 뒤의 진하기를 문턱으로, 골에는 심이 덜 묻는다.
    * dab 마다 침식하면(paperGrain) 겹치는 dab 이 골을 도로 메워 매끈한 회색 줄이 된다(2026-12-25 확대 실측).

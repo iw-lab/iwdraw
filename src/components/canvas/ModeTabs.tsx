@@ -9,6 +9,7 @@ const MODES: { id: Mode | "sand"; label: string; icon: IconName; tone: string; r
   { id: "sketch", label: "스케치", icon: "pencil", tone: "bg-sun-soft", ring: "ring-sun" },
   { id: "watercolor", label: "수채화", icon: "watercolor", tone: "bg-sky-soft", ring: "ring-sky" },
   { id: "oil", label: "유화", icon: "palette", tone: "bg-coral-soft", ring: "ring-coral" },
+  { id: "hanji", label: "화선지", icon: "hanji", tone: "bg-cream-deep", ring: "ring-ink" },
   { id: "coloring", label: "색칠하기", icon: "coloring", tone: "bg-leaf-soft", ring: "ring-leaf" },
   { id: "sand", label: "샌드아트", icon: "sand", tone: "bg-sun-soft", ring: "ring-sun" },
 ];

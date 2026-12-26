@@ -4,12 +4,13 @@
  *   linen(유화)  = 씨실·날실 위브가 뚜렷한 캔버스천
  *   cotton(수채) = 위브 없는 셀룰로스 요철 수채용지
  *   smooth(스케치·색칠) = 매끈한 도화지(아주 은은)
- *   hanji(붓펜)  = 화선지 — 흡수성 얼룩 + 닥나무 긴 섬유 가닥
+ *   hanji(화선지 모드·붓펜) = 화선지 — 흡수성 얼룩 + 닥나무 긴 섬유 가닥. 화면 종이는 hanjiSheet.ts
  * 1) grainTile: 알파맵 — 결의 골짜기(안료가 덜 앉는 곳). dab 셰이더/endStroke에서
  *    스트로크에 "물감이 종이 결 위에 앉은" 질감을 만든다.
  * 2) tintTile: 표시용 종이 결 — compositeNow에서 흰 종이 위에 깔린다(내보내기엔 미포함).
  */
 
+import { hanjiSheetTile } from "./hanjiSheet";
 import { packField, sealPaperPack } from "./paperPack";
 
 const TILE = 256;
@@ -177,39 +178,6 @@ const RECIPES: Record<PaperKind, PaperRecipe> = {
     tintHi: 0.9,
     tintAlpha: 13,
     tintGamma: 0.8,
-    tintSize: 512,
-    makeTint() {
-      // 화선지의 인상은 "긴 섬유"가 만든다 — 옅은 셀룰로스 바탕 위에
-      // 닥나무 섬유 가닥(임의 각도로 완만히 휘는 1px 궤적, 타일 wrap)을 얹는다.
-      // ⚠️ 절제 필수: 곡률·개수·강도가 크면 종이가 "곱슬 낙서로 더럽혀진" 것으로
-      // 읽힌다(2026-07-10 실측 — 90가닥·곡률 0.06·강도 0.7은 낙서장).
-      // ⚠️⚠️ 2026-07-13 재실측(사용자, 웨일북): 빈 캔버스를 최대로 확대하면 가닥이
-      // "쓸데없는 선"으로 읽힌다 — 줌 배율만큼 궤적도 확대되기 때문. 섬유 자체는
-      // 화선지의 정체성이라 유지하되(사용자 판단), 강도를 절반으로(0.14~0.24) 낮춰
-      // 100% 배율에선 결로, 확대해도 낙서선으로 읽히지 않게 한다.
-      const rand = seededRand(16);
-      const S = 512;
-      const n = latticeNoise(S, 220, rand);
-      const f = new Float32Array(S * S);
-      for (let i = 0; i < f.length; i++) f[i] = 0.42 + (n[i] - 0.5) * 0.5;
-      for (let k = 0; k < 34; k++) {
-        let x = rand() * S;
-        let y = rand() * S;
-        let a = rand() * Math.PI * 2;
-        const len = 30 + rand() * 80;
-        const curve = (rand() - 0.5) * 0.025;
-        const str = 0.14 + rand() * 0.1;
-        for (let t = 0; t < len; t++) {
-          const xi = (Math.round(x) % S + S) % S;
-          const yi = (Math.round(y) % S + S) % S;
-          f[yi * S + xi] = Math.min(1, f[yi * S + xi] + str);
-          x += Math.cos(a);
-          y += Math.sin(a);
-          a += curve + (rand() - 0.5) * 0.02;
-        }
-      }
-      return f;
-    },
   },
   smooth: {
     make() {
@@ -329,6 +297,11 @@ export function applyTooth(ctx: CanvasRenderingContext2D, strength: number, rect
 export function paperTintTile(kind: PaperKind = "linen"): HTMLCanvasElement {
   let tile = tintTiles.get(kind);
   if (tile) return tile;
+  if (kind === "hanji") {
+    // 화선지 모드의 종이 — 바탕색까지 구운 불투명 타일을 곱한다(다른 종이와 같은 «타일 한 번»)
+    tintTiles.set(kind, (tile = hanjiSheetTile()));
+    return tile;
+  }
   const r = RECIPES[kind];
   const f = tintField(kind);
   // 크기는 필드에서 — 팩 tint(256)가 레시피 tintSize(512)를 대신할 수 있다

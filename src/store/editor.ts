@@ -169,6 +169,11 @@ export const useEditor = create<EditorState>((set, get) => ({
       ),
       engine.on("strokeLatency", ({ ms }) => set({ latencyMs: Math.round(ms) })),
       engine.on("restoreAvailable", ({ savedAt }) => set({ restoreAvailable: savedAt })),
+      // 그림은 그리던 종이 위에 되살린다 — 화선지·캔버스천 그림이 새로고침 뒤 흰 도화지로 바뀌지 않게(2026-12-26)
+      engine.on("modeRestored", ({ mode }) => {
+        if (mode === get().mode || mode === "coloring" || get().mode === "coloring") return;
+        if (["sketch", "watercolor", "oil", "hanji"].includes(mode)) get().setMode(mode);
+      }),
       engine.on("suggestReady", ({ candidates }) => {
         // 빈→빈 갱신 스킵(리셋 경로마다 emit돼 불필요 리렌더 방지)
         if (candidates.length === 0 && get().suggestions.length === 0) return;
@@ -255,7 +260,8 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   setMode: (m) => {
     const eng = get().engine;
-    const prev = get().brush;
+    // 저학년 모드의 붓펜은 화선지에서만 보인다 — 다른 종이로 가면 버튼 없는 도구를 든 채 남지 않게 연필로
+    const prev = get().juniorMode && m !== "hanji" && get().brush === "inkbrush" ? "pencil" : get().brush;
     eng?.setMode(m);
     // 엔진 setMode 는 모드 기본 붓으로 바꾼다 — 쓰던 도구를 그대로 유지(2026-10-08 사용자 «캔버스를 바꾸면
     // 도구가 자동으로 바뀐다, 원래 쓰던 도구 그대로»). 도구 목록은 모드와 무관하게 같다.
@@ -360,7 +366,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       // 저학년 모드로 들어갈 때 지금 든 도구가 목록에서 사라지면(유화붓·붓펜 등)
       // 버튼은 없는데 엔진은 계속 그 붓으로 그린다 = 선택된 도구가 하나도 없어 보이고
       // 아이는 무엇으로 그리는지 알 수 없다. 안 보이는 도구는 연필로 되돌린다.
-      const hidden = junior && BRUSH_META.some((b) => b.id === s.brush && !b.junior);
+      const hidden = junior && BRUSH_META.some((b) => b.id === s.brush && !b.junior && !(s.mode === "hanji" && b.id === "inkbrush"));
       if (!hidden) return { juniorMode: junior };
       s.engine?.setBrush("pencil");
       return { juniorMode: junior, brush: "pencil" as const, prevBrush: null };

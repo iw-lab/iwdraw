@@ -27,7 +27,7 @@ export function MovieModal({ engine, onClose }: { engine: ArtEngine; onClose: ()
     if (!canvas) return null;
     /* 캔버스 크기는 JSX 의 width/height 속성이 처음부터 맞춰 둔다. 여기나 effect 에서 다시 넣으면
      * **캔버스가 통째로 지워진다** = 무비가 빈 화면(2026-09-04 라이브 실측: 재생 후 세 획 모두 0). */
-    return createMovieStage(canvas, engine.getLayers(), engine.width, engine.height);
+    return createMovieStage(canvas, engine.getLayers(), engine.width, engine.height, engine.exportPaper);
   };
 
   /* 무비는 글씨 획을 drawTextOnCtx 로 다시 그린다 — 글씨 도구를 안 연 세션(복구 후 바로

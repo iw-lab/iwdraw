@@ -6,9 +6,10 @@ import { Editor } from "@/components/canvas/Editor";
 import { getStudentSession } from "@/lib/student-session";
 import { submitArtwork } from "@/lib/artwork-client";
 import { getAssignment, type Assignment } from "@/lib/student-api";
+import { useEditor } from "@/store/editor";
 import type { Mode } from "@/engine/types";
 
-const MODES: Mode[] = ["sketch", "watercolor", "oil", "coloring"];
+const MODES: Mode[] = ["sketch", "watercolor", "oil", "hanji", "coloring"];
 
 /*
  * /draw — 메인 캔버스.
@@ -63,12 +64,12 @@ export function DrawClient() {
       return await submitArtwork({
         image,
         thumb,
-        mode: (params.get("mode") as string) ?? "sketch",
+        mode: useEditor.getState().mode, // 들어올 때의 주소가 아니라 지금 고른 종이
         draftId,
         title,
       });
     },
-    [session, params],
+    [session],
   );
 
   return (

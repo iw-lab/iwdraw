@@ -1,6 +1,6 @@
 /* ArtON 브러시 엔진 공용 타입 — 프레임워크(React) 비의존 */
 
-export type Mode = "sketch" | "watercolor" | "oil" | "coloring";
+export type Mode = "sketch" | "watercolor" | "oil" | "hanji" | "coloring";
 
 export type BlendMode = "normal" | "multiply" | "screen" | "overlay";
 
@@ -174,6 +174,8 @@ export interface EngineEvents {
   colorPicked: { color: RGB };
   /** 뷰(핀치 줌/팬) 변경 — UI가 "화면 맞춤" 탈출 버튼 표시에 사용 */
   viewChange: { scale: number };
+  /** 되살린 그림이 그려지던 종이(모드) */
+  modeRestored: { mode: Mode };
   /** 뚝딱그림 — 스케치 인식 후보(빈 배열 = 제안 바 닫기) */
   suggestReady: { candidates: SketchSuggestion[] };
   /** 떠 있는 스탬프(배치 중) 변경 — null = 배치 종료(확인/취소). UI가 확인·취소 바 표시 */

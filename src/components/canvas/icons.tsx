@@ -54,6 +54,7 @@ export type IconName =
   | "sketch"
   | "palette"
   | "coloring"
+  | "hanji"
   | "sand"
   | "sandPour"
   | "sandFinger"
@@ -456,6 +457,13 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M16 4.5c6 4 10 4.5 10 10.5 0 5.5-4.5 10-10 10S6 20.5 6 15C6 9 10 8.5 16 4.5z" fill="#fff" />
       <path d="M16 4.5c6 4 10 4.5 10 10.5 0 5.5-4.5 10-10 10z" fill="#7BC96F" />
       <path d="M16 4.5V25" fill="none" strokeWidth="1.2" />
+    </g>
+  ),
+  hanji: (
+    <g {...O}>
+      <path d="M6 4.5h20v23H6z" fill="#FBF3DE" />
+      <path d="M4.5 4.5h23M4.5 27.5h23" stroke="#C9A227" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      <path d="M10 20.5c2.5-7 5-9.5 8-9 2.5.5 1.5 4 4.5 3" stroke="#2D2A26" strokeWidth="2.8" strokeLinecap="round" fill="none" />
     </g>
   ),
   /* ── 샌드아트 ── */

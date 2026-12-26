@@ -1,7 +1,7 @@
 import type { BackendCaps, Dab, RGB } from "../types";
 import { frameBounds, getTipCanvas, getTipEpoch, getTipPixels, type RendererBackend, type StrokeContext } from "./backend";
 import { applyTooth, applyPaperGrain, applyPaperGrainLift, growRect, IMPASTO_REACH, type PxRect } from "./paper";
-import { composeStroke, intersect, type StrokeSource } from "./strokeCompose";
+import { composeStroke, intersect, strokeReach, type StrokeSource } from "./strokeCompose";
 import type { TipKind } from "../brushes/BrushBase";
 import { isRibbonTip } from "./ribbon";
 
@@ -388,8 +388,8 @@ export class Canvas2DBackend implements RendererBackend {
   };
 
   /** 획이 있는 곳 — 후처리가 번지는 거리까지 */
-  private inkRect(b: PxRect | null): PxRect | null {
-    return b && this.ctx && growRect(b, this.ctx.impasto > 0 ? IMPASTO_REACH + 2 : 2, this.width, this.height);
+  private inkRect(b: PxRect | null, final = false): PxRect | null {
+    return b && this.ctx && growRect(b, strokeReach(this.ctx, final), this.width, this.height);
   }
 
   presentStroke(target: CanvasRenderingContext2D, region?: PxRect, origin?: { x: number; y: number }): void {
@@ -410,7 +410,7 @@ export class Canvas2DBackend implements RendererBackend {
     if (!this.ctx || !this.layerCtx) return;
     this.previewDabs = []; // 꼬리는 brush.end() 가 확정 dab 으로 이미 그렸다
     // 지우개는 이미 레이어에 직접 반영됨
-    const R = this.ctx.composite === "destination-out" ? null : this.inkRect(this.strokeBounds);
+    const R = this.ctx.composite === "destination-out" ? null : this.inkRect(this.strokeBounds, true);
     if (R)
       composeStroke(this.layerCtx, this.ctx, this.ctx.paperGrain > 0 || this.ctx.tooth > 0 ? this.grainedSource : this.source, R, this.width, this.height, {
         final: true,

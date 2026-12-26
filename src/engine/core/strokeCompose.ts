@@ -1,4 +1,5 @@
 import type { StrokeContext } from "./backend";
+import { applyInkBleed, bleedReach } from "./inkBleed";
 import { applyImpastoRelief, applyWetEdge, compositeGlaze, growRect, IMPASTO_REACH, workCanvas, type PxRect } from "./paper";
 
 /*
@@ -38,6 +39,7 @@ export function composeStroke(
   const glaze = ctx.composite === "glaze";
   const relief = ctx.impasto > 0 && !eraser;
   const wet = opt.final && ctx.wetEdge > 0 && !eraser; // «펜을 떼면 물감이 마르며 배어난다» — 최종에만
+  const bleed = opt.final && ctx.bleed > 0 && !eraser; // 화선지 — 최종에만(긋는 동안 프레임 비용 0)
   const paint = (draw: () => void) => {
     target.save();
     target.globalAlpha = ctx.strokeOpacity; // wash 획 전체 불투명도(프리뷰 = 최종)
@@ -45,7 +47,7 @@ export function composeStroke(
     draw();
     target.restore();
   };
-  if (!glaze && !relief && !wet && !src.grain && !opt.tail) {
+  if (!glaze && !relief && !wet && !bleed && !src.grain && !opt.tail) {
     paint(() => src.direct(target, R));
     return;
   }
@@ -56,6 +58,7 @@ export function composeStroke(
   w.clearRect(0, 0, w.canvas.width, w.canvas.height);
   src.grab(w, S);
   if (wet) applyWetEdge(w, width, height, ctx.wetEdge, ctx.paperKind, { x: 0, y: 0, w: S.w, h: S.h }, S.x, S.y);
+  if (bleed) applyInkBleed(w, width, height, ctx.bleed, ctx.bleedPx, S);
   if (relief)
     applyImpastoRelief(w, width, height, ctx.impasto, ctx.impastoShadow, { x: R.x - S.x, y: R.y - S.y, w: R.w, h: R.h });
   src.grain?.(w, S);
@@ -65,6 +68,11 @@ export function composeStroke(
     return;
   }
   paint(() => target.drawImage(w.canvas, R.x - S.x, R.y - S.y, R.w, R.h, R.x, R.y, R.w, R.h));
+}
+
+/** 획 둘레로 후처리가 닿는 거리(px) — 번짐은 최종에만 */
+export function strokeReach(ctx: StrokeContext, final: boolean): number {
+  return Math.max(ctx.impasto > 0 ? IMPASTO_REACH + 2 : 2, final && ctx.bleed > 0 ? bleedReach(ctx.bleedPx) : 0);
 }
 
 /** 두 영역의 겹치는 곳 — 없으면 null */

@@ -25,6 +25,14 @@ const sizeOfPos = (pos: number): number => {
   return Math.round(SIZE_MIN + (SIZE_MAX - SIZE_MIN) * t * t);
 };
 
+/** 먹의 짙고 옅음(농담) = 진하기 */
+const INKS = [
+  { label: "진한 먹", opacity: 1 },
+  { label: "중간 먹", opacity: 0.5 },
+  { label: "연한 먹", opacity: 0.22 },
+];
+const INK = { r: 28, g: 27, b: 30 };
+
 /* 브러시 크기(큰 슬라이더+숫자 입력+실시간 미리보기 원) + 모드별 물양/보정 슬라이더 */
 export function BrushControls() {
   const size = useEditor((s) => s.size);
@@ -36,6 +44,8 @@ export function BrushControls() {
   const stabilize = useEditor((s) => s.stabilize);
   const setStabilize = useEditor((s) => s.setStabilize);
   const color = useEditor((s) => s.color);
+  const setColor = useEditor((s) => s.setColor);
+  const setBrush = useEditor((s) => s.setBrush);
   const mode = useEditor((s) => s.mode);
   const brush = useEditor((s) => s.brush);
   const pressureOn = useEditor((s) => s.pressureOn);
@@ -152,7 +162,32 @@ export function BrushControls() {
         />
       </label>
 
-      {mode === "watercolor" && (
+      {mode === "hanji" && (
+        <div className="mt-3 grid grid-cols-3 gap-1" role="group" aria-label="먹 고르기">
+          {INKS.map((k) => {
+            const on = brush === "inkbrush" && Math.abs(opacity - k.opacity) < 0.01 && rgbToCss(color) === rgbToCss(INK);
+            return (
+              <button
+                key={k.label}
+                aria-pressed={on}
+                onClick={() => {
+                  setBrush("inkbrush");
+                  setColor(INK);
+                  setOpacity(k.opacity);
+                }}
+                className={`pressable flex min-h-11 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-control text-xs font-semibold text-ink ${
+                  on ? "bg-coral-soft ring-2 ring-coral/60 ring-inset" : "bg-surface-2"
+                }`}
+              >
+                <span className="h-3 w-8 rounded-full" style={{ background: rgbToCss(INK, k.opacity) }} aria-hidden="true" />
+                {k.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {(mode === "watercolor" || mode === "hanji") && (
         <label className="mt-3 block text-xs font-semibold tracking-wide text-ink-faint">
           💧 물 양 <span className="font-semibold text-ink">{Math.round(water * 100)}%</span>
           <input

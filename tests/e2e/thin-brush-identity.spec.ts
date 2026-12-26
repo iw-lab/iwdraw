@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
 
@@ -16,6 +16,19 @@ test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
  * 갈리는가 ③ 굵기 슬라이더에 죽은 구간이 없는가.
  */
 
+/** 같은 빠르기의 가로 획 — 붓은 속도에 반응한다. 진짜 마우스로 그으면 맥이 바쁠 때 점 사이 시간이 들쭉날쭉해
+ * 사인펜조차 굵기가 출렁여 빨개졌다(2026-12-26, 부하 80에서 0.076~0.088) → 시각을 고정해 엔진에 넣는다 */
+const steadyStroke = (page: Page, yFrac: number) =>
+  page.evaluate(async (f) => {
+    /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+    const e = (window as any).__artonEngine;
+    const at = (k: number) => ({ x: e.width * (0.12 + 0.76 * (k / 30)), y: e.height * f, pressure: 0.6, t: 1000 + k * 16 });
+    e.strokeBegin(at(0));
+    for (let k = 1; k <= 30; k++) e.strokeMove([at(k)]);
+    e.strokeEnd(at(30));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }, yFrac);
+
 type Stat = { peak: number; w10: number; w50: number; texCV: number; gaps: number };
 
 test("굵기를 낮춰도 브러시마다 다른 획이 나온다", async ({ page }) => {
@@ -26,18 +39,10 @@ test("굵기를 낮춰도 브러시마다 다른 획이 나온다", async ({ pag
   if (await fresh.isVisible().catch(() => false)) await fresh.click();
   await page.waitForTimeout(300);
   await page.getByRole("button", { name: "색 1", exact: true }).click();
-  const box = (await canvas.boundingBox())!;
 
   /** 캔버스 세로 yFrac 위치에 수평 획 하나 */
   const stroke = async (yFrac: number) => {
-    const y = box.y + box.height * yFrac;
-    const x0 = box.x + box.width * 0.12;
-    const x1 = box.x + box.width * 0.88;
-    await page.mouse.move(x0, y);
-    await page.mouse.down();
-    for (let k = 1; k <= 30; k++) await page.mouse.move(x0 + (x1 - x0) * (k / 30), y);
-    await page.mouse.up();
-    await page.waitForTimeout(120);
+    await steadyStroke(page, yFrac);
   };
 
   /** 각 획의 단면 프로파일 — 폭(w10) · 농도(peak) · 길이 방향 요동(texCV) */
@@ -192,17 +197,9 @@ test("굵은 획에서도 브러시마다 다른 획이 나온다", async ({ pag
   if (await fresh.isVisible().catch(() => false)) await fresh.click();
   await page.waitForTimeout(300);
   await page.getByRole("button", { name: "색 1", exact: true }).click();
-  const box = (await canvas.boundingBox())!;
 
   const stroke = async (yFrac: number) => {
-    const y = box.y + box.height * yFrac;
-    const x0 = box.x + box.width * 0.12;
-    const x1 = box.x + box.width * 0.88;
-    await page.mouse.move(x0, y);
-    await page.mouse.down();
-    for (let k = 1; k <= 30; k++) await page.mouse.move(x0 + (x1 - x0) * (k / 30), y);
-    await page.mouse.up();
-    await page.waitForTimeout(120);
+    await steadyStroke(page, yFrac);
   };
 
   /** 굵은 획 지표 — 폭·농도·길이방향 요동(texCV)·획 **안쪽** 결(inCV) */

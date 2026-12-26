@@ -132,20 +132,35 @@ export default function LandingPage() {
               <span className="mt-4 text-lg font-semibold text-ink">{m.label}</span>
             </Link>
           ))}
-          {/* 다섯째 = 샌드아트(라이트박스 모래 그림) — 2×2 아래 한 줄을 다 쓴다 */}
+          {/* 아래 한 줄 = 화선지 · 샌드아트(라이트박스 모래 그림) */}
+          <Link
+            href="/draw?mode=hanji"
+            className="pressable flex flex-col items-center justify-center gap-2 rounded-control border border-ink/10 bg-[#f9f4e7] px-3 py-4 text-ink"
+            data-testid="landing-hanji"
+          >
+            <span
+              aria-hidden="true"
+              className="h-10 w-20"
+              style={{ background: "radial-gradient(ellipse 46% 40% at 45% 55%, #1c1b1e 0 40%, rgba(28,27,30,.35) 62%, transparent 100%)" }}
+            />
+            <span className="text-center">
+              <span className="block text-lg font-semibold">화선지</span>
+              <span className="block text-sm text-ink-soft">먹이 스르르 번져요</span>
+            </span>
+          </Link>
           <Link
             href="/sand"
-            className="pressable col-span-2 flex items-center justify-center gap-4 rounded-control bg-[#2b2118] px-4 py-5 text-cream"
+            className="pressable flex flex-col items-center justify-center gap-2 rounded-control bg-[#2b2118] px-3 py-4 text-cream"
             data-testid="landing-sand"
           >
             <span
               aria-hidden="true"
-              className="h-12 w-20 rounded-[10px]"
+              className="h-10 w-20 rounded-[10px]"
               style={{ background: "radial-gradient(ellipse at 35% 60%, #ffd68c 0 28%, #5a3e28 46%, #221a14 70%)" }}
             />
-            <span className="text-left">
+            <span className="text-center">
               <span className="block text-lg font-semibold">샌드아트</span>
-              <span className="block text-sm text-cream/80">빛나는 판 위에 모래로 그려요</span>
+              <span className="block text-sm text-cream/80">빛나는 판에 모래로</span>
             </span>
           </Link>
         </div>
