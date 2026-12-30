@@ -45,10 +45,15 @@ export class CanvasManager {
   /** 표시 백킹 배율 변경 — 저사양 기기에서 합성이 느리면 엔진이 1로 낮춘다.
    * 그림 데이터는 레이어(논리 해상도)에 있어 손실 없음. 호출측이 재합성한다. */
   setDpr(dpr: number): boolean {
-    if (Math.abs(dpr - this.dpr) < 0.01) return false;
     this.dpr = dpr;
-    this.display.width = Math.round(this.width * dpr);
-    this.display.height = Math.round(this.height * dpr);
+    return this.setBacking(Math.round(this.width * dpr), Math.round(this.height * dpr));
+  }
+
+  /** 표시 백킹 크기 직접 지정(확대 중 = 작업대 전체). 같으면 건드리지 않는다 — 대입만 해도 화면이 지워진다 */
+  setBacking(w: number, h: number): boolean {
+    if (this.display.width === w && this.display.height === h) return false;
+    this.display.width = w;
+    this.display.height = h;
     return true;
   }
 

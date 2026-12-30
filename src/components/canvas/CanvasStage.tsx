@@ -110,9 +110,11 @@ export function CanvasStage({
       const factor = Math.exp(-e.deltaY * 0.01);
       engine.zoomBy(factor, e.clientX, e.clientY);
     };
-    el.addEventListener("wheel", onWheel, { passive: false });
+    // 작업대 전체에서 받는다 — 확대하면 종이가 작업대를 다 쓰므로 여백에서 돌린 휠도 확대다
+    const wheelEl: HTMLElement = stageRef.current ?? el;
+    wheelEl.addEventListener("wheel", onWheel, { passive: false });
     return () => {
-      el.removeEventListener("wheel", onWheel);
+      wheelEl.removeEventListener("wheel", onWheel);
       detach();
       engine.destroy();
       engineRef.current = null;
@@ -124,7 +126,7 @@ export function CanvasStage({
   return (
     <div
       ref={stageRef}
-      className="canvas-stage flex h-full w-full items-center justify-center overflow-hidden rounded-card bg-cream-deep/60 p-2 md:p-4"
+      className="canvas-stage relative flex h-full w-full items-center justify-center overflow-hidden rounded-card bg-cream-deep/60 p-2 md:p-4"
     >
       {size && (
         <canvas

@@ -16,6 +16,7 @@ import {
   type SymmetryMode,
 } from "./types";
 import { CanvasManager } from "./core/CanvasManager";
+import { clampPan, zoomFrame, type ViewFrame } from "./core/viewFrame";
 import { LayerStack } from "./core/LayerStack";
 import { styleLineart, LINE_WEIGHT_MAX, LINE_DARK_MAX } from "./core/lineStyle";
 import { History } from "./core/History";
@@ -162,6 +163,9 @@ export class ArtEngine {
 
   // 뷰 변환(줌/팬)
   view = { scale: 1, ox: 0, oy: 0 };
+  /** 확대 중 = 표시 캔버스가 작업대 전체를 쓴다(core/viewFrame). null = 화면 맞춤(종이 자리만) */
+  private frame: ViewFrame | null = null;
+  private stage: HTMLElement | null = null;
   private rafId = 0;
   private needsComposite = false;
   private lastTick = 0;
@@ -174,6 +178,7 @@ export class ArtEngine {
     this.height = opts.height;
     this.sizeScale = opts.sizeScale && opts.sizeScale > 0 && opts.sizeScale <= 1 ? opts.sizeScale : 1;
     this.dprCap = initialDpr();
+    this.stage = opts.surface && opts.surface !== opts.display ? opts.surface : null;
     this.cm = new CanvasManager(
       opts.width,
       opts.height,
@@ -194,7 +199,10 @@ export class ArtEngine {
     this.fitDisplayDpr();
     /* 표시 요소가 실제로 차지하는 물리 픽셀이 바뀌면(회전·창 크기·패널 접기) 백킹을 다시 맞춘다 */
     if (typeof ResizeObserver !== "undefined") {
-      this.displayRo = new ResizeObserver(() => this.fitDisplayDpr());
+      this.displayRo = new ResizeObserver(() => {
+        // 관찰 콜백은 rAF 뒤·칠하기 앞이다 — 여기서 백킹이 비워지면 그 자리에서 다시 그려야 한 프레임 깜빡이지 않는다
+        if (this.fitDisplayDpr()) this.guard("resize", () => this.compositeNow());
+      });
       this.displayRo.observe(opts.display);
     }
     this.watchDpr();
@@ -213,7 +221,7 @@ export class ArtEngine {
 
     this.pointer = new PointerHandler(
       opts.display,
-      (clientX, clientY) => this.toCanvas(clientX, clientY, opts.display),
+      (clientX, clientY) => this.toCanvas(clientX, clientY),
       {
         /* 입력 처리 중 예외가 새어나가면 그 획이 통째로 죽고(브러시 상태가 반쯤 열린 채로 남아)
          * 그 뒤로 아무것도 안 그려진다 — "어느 순간부터 선이 안 나옴"(웨일북 실사용 2026-07-14).
@@ -222,6 +230,10 @@ export class ArtEngine {
         onMove: (pts) => this.guard("strokeMove", () => this.strokeMove(pts)),
         onUp: (p) => this.guard("strokeEnd", () => this.strokeEnd(p)),
         onCancel: () => this.guard("strokeCancel", () => this.strokeCancel()),
+        onPaper: (clientX, clientY) => {
+          const p = this.toCanvas(clientX, clientY);
+          return p.x >= 0 && p.y >= 0 && p.x <= this.width && p.y <= this.height;
+        },
         fingerPans: () => this.view.scale > 1.001,
         onGesture: (active, _e, phase) =>
           this.gestures.update(
@@ -282,33 +294,66 @@ export class ArtEngine {
   }
 
   /* ── 좌표 변환 ── */
-  private toCanvas(clientX: number, clientY: number, el: HTMLElement): { x: number; y: number } {
-    const rect = el.getBoundingClientRect();
-    // 화면 요소 크기 → 캔버스 내부 해상도, 이후 뷰 변환 역적용
-    const nx = ((clientX - rect.left) / rect.width) * this.width;
-    const ny = ((clientY - rect.top) / rect.height) * this.height;
+  /** 화면 맞춤 때의 종이 자리(화면 좌표)와 판 1px 의 화면 크기 — view 의 원점·단위 */
+  private paperBase(): { left: number; top: number; ux: number; uy: number } {
+    if (this.frame && this.stage) {
+      const s = this.stage.getBoundingClientRect();
+      return { left: s.left + this.frame.x, top: s.top + this.frame.y, ux: this.frame.u, uy: this.frame.u };
+    }
+    const r = this.cm.display.getBoundingClientRect();
+    return { left: r.left, top: r.top, ux: r.width / this.width, uy: r.height / this.height };
+  }
+
+  private toCanvas(clientX: number, clientY: number): { x: number; y: number } {
+    const b = this.paperBase();
     return {
-      x: (nx - this.view.ox) / this.view.scale,
-      y: (ny - this.view.oy) / this.view.scale,
+      x: ((clientX - b.left) / b.ux - this.view.ox) / this.view.scale,
+      y: ((clientY - b.top) / b.uy - this.view.oy) / this.view.scale,
     };
   }
 
+  /** dx·dy·cx·cy 는 화면(CSS) px. (cx,cy)는 옮긴 뒤의 중심 — 직전 중심 아래 있던 종이 자리가 그대로 따라온다 */
   private applyTransform(scale: number, dx: number, dy: number, cx: number, cy: number): void {
-    const rect = this.cm.display.getBoundingClientRect();
-    const px = ((cx - rect.left) / rect.width) * this.width;
-    const py = ((cy - rect.top) / rect.height) * this.height;
+    const b = this.paperBase();
+    const px = (cx - b.left) / b.ux;
+    const py = (cy - b.top) / b.uy;
     // 최소 1배(화면 맞춤): 1 미만이면 캔버스 밖 흰 영역이 생기는데, 사용자는 그걸
     // 종이로 알고 칠한다 — "축소하면 화면 밖은 색칠이 안 됨" 리포트(2026-07-07 웨일북)
     const newScale = clamp(this.view.scale * scale, 1, 8);
-    // 핀치 중심 고정
-    this.view.ox = px - ((px - this.view.ox) * newScale) / this.view.scale + dx;
-    this.view.oy = py - ((py - this.view.oy) * newScale) / this.view.scale + dy;
+    const k = newScale / this.view.scale;
+    this.view.ox = px - (px - dx / b.ux - this.view.ox) * k;
+    this.view.oy = py - (py - dy / b.uy - this.view.oy) * k;
     this.view.scale = newScale;
-    // 팬 클램프: 캔버스 가장자리가 뷰포트 안으로 들어오지 못하게(빈 흰 영역 방지)
-    this.view.ox = clamp(this.view.ox, this.width * (1 - newScale), 0);
-    this.view.oy = clamp(this.view.oy, this.height * (1 - newScale), 0);
+    if (newScale > 1 !== (this.frame !== null)) this.fitDisplayDpr();
+    this.clampView();
     this.emit("viewChange", { scale: newScale });
     this.requestComposite();
+  }
+
+  /** 팬 한계 — 종이 가장자리가 작업대 안으로 들어오지 못하게(빈 곳 방지), 종이가 더 작은 축은 가운데 */
+  private clampView(): void {
+    const v = this.view;
+    if (v.scale <= 1) {
+      v.ox = v.oy = 0;
+    } else if (this.frame) {
+      const f = this.frame;
+      v.ox = clampPan(v.ox, this.width, v.scale, f.sw, f.x, f.u);
+      v.oy = clampPan(v.oy, this.height, v.scale, f.sh, f.y, f.u);
+    } else {
+      v.ox = clamp(v.ox, this.width * (1 - v.scale), 0);
+      v.oy = clamp(v.oy, this.height * (1 - v.scale), 0);
+    }
+  }
+
+  /** 판 좌표 → 표시 백킹 픽셀 변환 */
+  private devTransform(): { k: number; ox: number; oy: number } {
+    const f = this.frame;
+    const unit = f ? f.u * f.density : this.cm.dpr;
+    return {
+      k: this.view.scale * unit,
+      ox: this.view.ox * unit + (f ? f.x * f.density : 0),
+      oy: this.view.oy * unit + (f ? f.y * f.density : 0),
+    };
   }
 
   /** 마우스휠/트랙패드 줌(데스크톱) — 브라우저 페이지 줌 대신 앱 뷰 줌으로.
@@ -319,6 +364,7 @@ export class ArtEngine {
 
   resetView(): void {
     this.view = { scale: 1, ox: 0, oy: 0 };
+    if (this.frame) this.fitDisplayDpr();
     this.emit("viewChange", { scale: 1 });
     this.requestComposite();
   }
@@ -2085,10 +2131,7 @@ export class ArtEngine {
   }
   /** 판 사각형 → 다시 그릴 화면(기기 픽셀) 사각형과 그것이 읽는 판 영역. 화면 밖이면 null */
   private deviceClip(take: PxRect): { dev: [number, number, number, number]; doc: PxRect } | null {
-    const dpr = this.cm.dpr;
-    const k = this.view.scale * dpr;
-    const ox = this.view.ox * dpr;
-    const oy = this.view.oy * dpr;
+    const { k, ox, oy } = this.devTransform();
     const W = this.cm.display.width;
     const H = this.cm.display.height;
     // 기기 픽셀 경계에 맞춘 사각형(1px 여유) — 가장자리 반픽셀 섞임이 없게
@@ -2270,6 +2313,11 @@ export class ArtEngine {
   private fitDisplayDpr(): boolean {
     if (typeof window === "undefined") return false;
     const el = this.cm.display;
+    if (this.view.scale > 1 && this.stage) return this.fitZoomFrame(this.stage);
+    if (this.frame) {
+      this.frame = null;
+      delete el.dataset.zoomed; // 다시 종이 자리로(globals.css) — 바로 아래에서 그 크기를 잰다
+    }
     const cssW = el.clientWidth || el.getBoundingClientRect().width;
     if (!cssW) return false;
     const want = clamp(
@@ -2281,6 +2329,26 @@ export class ArtEngine {
     this.requestComposite();
     return true;
   }
+  /** 확대 중 — 표시 캔버스를 작업대 전체로 넓힌다. 백킹 넓이는 화면 맞춤 때의 상한(판 × dprCap²)을 넘지 않는다 */
+  private fitZoomFrame(stage: HTMLElement): boolean {
+    const r = stage.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const cs = getComputedStyle(stage);
+    const px = (v: string) => parseFloat(v) || 0;
+    const f = zoomFrame(
+      { w: r.width, h: r.height },
+      { l: px(cs.paddingLeft), r: px(cs.paddingRight), t: px(cs.paddingTop), b: px(cs.paddingBottom) },
+      { w: this.width, h: this.height },
+      window.devicePixelRatio || 1,
+      this.width * this.height * this.dprCap * this.dprCap,
+    );
+    this.frame = f;
+    this.cm.display.dataset.zoomed = "1";
+    this.clampView();
+    if (!this.cm.setBacking(Math.round(f.sw * f.density), Math.round(f.sh * f.density))) return false;
+    this.requestComposite();
+    return true;
+  }
   /** 최근 120ms+ rAF gap의 시각·크기(최대 3개) — 슬라이딩 창 판정용 */
   private lagGaps: { t: number; dt: number }[] = [];
 
@@ -2288,35 +2356,34 @@ export class ArtEngine {
     const clip = only ?? this.frameClip();
     if (clip === "skip") return;
     const ctx = this.cm.displayCtx;
-    const dpr = this.cm.dpr; // 표시 백킹 배율 — 이후 모든 그리기는 논리 좌표 그대로
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.save();
     if (clip) {
       // 바뀐 곳만 — 클립은 기기 좌표로 걸어 두고(변환과 무관) 아래 합성은 그대로 둔다
-      ctx.save();
       ctx.beginPath();
       ctx.rect(...clip.dev);
       ctx.clip();
       ctx.clearRect(...clip.dev);
     } else ctx.clearRect(0, 0, this.cm.display.width, this.cm.display.height);
     try {
-      this.compositeBody(ctx, dpr, clip ? clip.doc : undefined);
+      this.compositeBody(ctx, clip ? clip.doc : undefined);
     } finally {
-      if (clip) ctx.restore();
+      ctx.restore();
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.emit("dirty", {});
   }
 
-  private compositeBody(ctx: CanvasRenderingContext2D, dpr: number, region?: PxRect): void {
+  private compositeBody(ctx: CanvasRenderingContext2D, region?: PxRect): void {
     ctx.imageSmoothingQuality = "high"; // 줌 업스케일 보간 품질(계단 완화)
-    ctx.setTransform(
-      this.view.scale * dpr,
-      0,
-      0,
-      this.view.scale * dpr,
-      this.view.ox * dpr,
-      this.view.oy * dpr,
-    );
+    const { k: devK, ox: devX, oy: devY } = this.devTransform(); // 이후 모든 그리기는 논리 좌표 그대로
+    ctx.setTransform(devK, 0, 0, devK, devX, devY);
+    if (this.frame) {
+      // 확대 중엔 종이 밖 작업대도 이 캔버스 안이다 — 도형·도장 미리보기가 종이 밖에 보이지 않게
+      ctx.beginPath();
+      ctx.rect(0, 0, this.width, this.height);
+      ctx.clip();
+    }
     // 진행 중 스트로크는 활성 레이어와 스크래치에서 먼저 합성해 정확히 프리뷰 —
     // 지우개가 아래 레이어를 뚫어 보이지 않고, 레이어 opacity/blend도 그대로 반영
     this.layers.composite(ctx, (c, layer) => {

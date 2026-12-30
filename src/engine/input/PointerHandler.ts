@@ -24,6 +24,8 @@ export interface PointerCallbacks {
   onGesture(active: PointerEvent[], e: PointerEvent, phase: GesturePhase): void;
   /** 지금 화면이 확대돼 있는가 — 펜을 쓰는 중이면 손가락 하나는 그리기가 아니라 화면 이동이 된다 */
   fingerPans?(): boolean;
+  /** 이 화면 좌표가 종이 안인가 — 확대 중엔 표시 캔버스가 작업대 전체라 요소 사각형만으로는 모른다 */
+  onPaper?(clientX: number, clientY: number): boolean;
 }
 
 export type ToLocal = (clientX: number, clientY: number) => { x: number; y: number };
@@ -207,6 +209,7 @@ export class PointerHandler {
 
   /** 이 포인터가 캔버스(종이) 위에 있는가 — 그리기 시작은 여기서만 */
   private canvasHit(e: PointerEvent): boolean {
+    if (this.cb.onPaper) return this.cb.onPaper(e.clientX, e.clientY);
     const r = this.el.getBoundingClientRect();
     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   }

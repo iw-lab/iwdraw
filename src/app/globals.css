@@ -171,6 +171,21 @@ button,
   touch-action: none;
 }
 
+/* 확대 중 = 표시 캔버스가 작업대 전체(상하좌우 끝까지). 종이의 흰 바탕은 엔진이 칠하고 종이 밖은 비워 둔다.
+ * 크기·비율은 CanvasStage 인라인 스타일을 이겨야 해서 !important. 붙이고 떼는 곳 = ArtEngine.fitDisplayDpr */
+.canvas-surface[data-zoomed] {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 /* 스크롤바 (교실 크롬북) */
 ::-webkit-scrollbar {
   width: 10px;
